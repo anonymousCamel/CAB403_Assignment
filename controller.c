@@ -8,16 +8,79 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 
-// Instruction messages
-#define STARTUP_MSG "Please enter a well-formed command or \"--help\"\n"
-#define INSTRUCTIONS "Usage: controller <address> <port> {[-o output_file] [-log log_file] [-t seconds] <file> [arg...] | mem [pid] | memkill <percent>}\n"
-#define HELP_CMD "--help"
+/* 
+	Headers for argp command line functions.
+*/
+#include <argp.h>
+#define MAX_INPUT_CMDS 16
+#define MIN_INPUT_CMDS 3
 
-// Input command variables
-#define MAX_CMD_LEN 100
-char raw_cmd[MAX_CMD_LEN];
+// Program documentation
+static char doc[] = "-- CAB403 2020 -- by Ahmed and Pat --";
+static char args_doc[] = "<address> <port> {[-o out_file] [-log log_file] [-t seconds] | mem [pid] | memkill <percent>}";
 
-// Send the data to overseer.c
+/*
+ Options struct to communicate with parse_opt has fields: {NAME, KEY, ARG, FLAGS, DOC}.
+ Only used for option arguments.
+*/
+static struct argp_option options[] =
+{
+  {"out_file", 'o', "out_file", 0, "Redirects stdout and stderr of executed <file> to out_file"},
+  {"seconds",   't', "sigterm_timeout", 0, "Specifies the timeout of SIGTERM to be sent"},
+  {0}
+};
+
+// This struct is used to communicate with parse_opt
+struct arguments
+{
+  char *args[MAX_INPUT_CMDS]; // Accepts maxmimum command length (6) + 10 additional args
+  char *out_file;             // Argument for -o
+  char *sigterm_timeout;      // Argument for -t
+};
+
+// This parser is field 2 in ARGP with parameters: KEY, ARG, STATE.
+static error_t parse_opt (int key, char *arg, struct argp_state *state)
+{
+  // Get the input arguement from arg_parse which points to the arguements struct
+  struct arguments *arguments = state->input;
+
+  switch (key)
+    {
+	// If we found -o we note the file to output to
+    case 'o':
+      arguments->out_file = arg;
+      break;
+     // If we found -t we capture the arguement in the arguements struct
+    case 't':
+      arguments->sigterm_timeout = arg;
+      break;
+    // need to research !!!!
+    case ARGP_KEY_ARG:
+      if (state->arg_num >= MAX_INPUT_CMDS)
+	  {
+		printf("The maximum number of optional commands is 10.\n");
+	    argp_usage(state); // !!! not sure what this does
+	  }
+      arguments->args[state->arg_num] = arg; // !!! or this
+      break;
+    // need to research !!!!
+    case ARGP_KEY_END:
+      if (state->arg_num < MIN_INPUT_CMDS)
+	  {
+		printf("The min number of arguements is 3. Use --help for info.\n");
+		argp_usage (state);
+	  }
+      break;
+    // Otherwise return an error
+    default:
+      return ARGP_ERR_UNKNOWN;
+    }
+  return 0;
+}
+
+// The parser for argp
+static struct argp argp = { options, parse_opt, args_doc, doc };
+
 void sendMessage(int fd, const char *msg)
 {
     int len = strlen(msg);
@@ -29,34 +92,21 @@ void sendMessage(int fd, const char *msg)
     }
 }
 
-// Process a --help command or return 1 to signal a call to validate
-int process_input(char *raw_cmd)
+int main(int argc, char **argv)
 {
-	// Determine if this is a help command
-	if(raw_cmd[5] == 'p') {
-		if (raw_cmd[0] == '-' && raw_cmd[1] == '-' && raw_cmd[2] == 'h' && raw_cmd[3] == 'e' && raw_cmd[4] == 'l') {
-			return 0;
-		}
-	// Else is not a help command
-	}
-	return 1;
-}
-		
-
-int main()
-{
-	printf(STARTUP_MSG);
-	scanf("%s", &raw_cmd);
-	if (process_input(raw_cmd) < 1) {
-		printf(INSTRUCTIONS);
-		exit(1);
-	} else {
-		printf("not a help command\n");
-		// validate(raw_cmd);
-		exit(1);
-	}
-	
-	// Setup the connection
+	// Create and set default values
+	struct arguments arguments;
+    arguments.out_file = "-";
+    arguments.sigterm_timeout = "-";
+    
+    // Send all input to argp_parse
+    argp_parse (&argp, argc, argv, 0, 0, &arguments);
+    
+    printf ("address = %s\nport = %s\n OUTPUT_FILE = %s\nSIGTERM_TIMEOUT = %s\n",
+          arguments.args[0], arguments.args[1],
+          arguments.out_file,
+          arguments.sigterm_timeout);
+	/*
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd == -1) {
         perror("socket() failed");
@@ -67,26 +117,24 @@ int main()
     memset(&addr, 0, sizeof(addr));
     if (inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1) {
         perror("inet_pton() failed");
-        return 1;
     }
 
     addr.sin_family = AF_INET;
     addr.sin_port = htons(12345);
 
-    // Establish the connection
+    // connect
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
         perror("connect() failed");
         return 1;
     }
 
-    char *dataToSend = "123456";
-    sendMessage(fd, dataToSend);
-    sendMessage(fd, dataToSend);
+    sendMessage(fd, cmd_attempt);
 
     if (shutdown(fd, SHUT_RDWR) == -1) {
         perror("shutdown() failed");
         return 1;
     }
 
-    close(fd);
+    close(fd); */
+    return 0;
 }

@@ -1,5 +1,3 @@
-/* SERVER TAKEN FROM WEEK 7 */
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +31,7 @@ int main()
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd == -1) {
-        perror("socket()");
+        perror("socket() failed");
         return 1;
     }
     int opt_enable = 1;
@@ -47,12 +45,12 @@ int main()
     addr.sin_port = htons(12345);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
-        perror("bind()");
+        perror("bind() failed");
         return 1;
     }
 
     if (listen(fd, 10) == -1) {
-        perror("listen()");
+        perror("listen() failed");
         return 1;
     }
 
@@ -61,18 +59,15 @@ int main()
 
     int clientfd = accept(fd, &clientaddr, &clientaddr_len);
     if (clientfd == -1) {
-        perror("accept()");
+        perror("accept() failed");
         return 1;
     }
 
     // Do stuff with socket
     char *msg1 = recvMessage(clientfd);
-    printf("msg1: %s\n", msg1);
-    char *msg2 = recvMessage(clientfd);
-    printf("msg2: %s\n", msg2);
+    printf("msg1 received: %s\n", msg1);
 
     free(msg1);
-    free(msg2);
 
     if (shutdown(clientfd, SHUT_RDWR) == -1) {
         perror("shutdown()");
