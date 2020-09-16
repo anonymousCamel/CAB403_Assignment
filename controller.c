@@ -12,16 +12,17 @@
 	Headers for argp command line functions.
 */
 #include <argp.h>
-#define MAX_INPUT_CMDS 16
-#define MIN_INPUT_CMDS 3
+#define MAX_INPUT_CMDS 12 // Max number of commands allowed
+#define MIN_INPUT_CMDS 3 // "address port mem" is the shortest accepted input
+#define MSG_MAX_SIZE 300
 
 // Program documentation
 static char doc[] = "-- CAB403 2020 -- by Ahmed and Pat --";
-static char args_doc[] = "<address> <port> {[-o out_file] [-log log_file] [-t seconds] | mem [pid] | memkill <percent>}";
+static char args_doc[] = "<address> <port> {[-o out_file] [-log log_file] [-t seconds] <file> [args ...]| mem [pid] | memkill <percent>}";
 
 /*
  Options struct to communicate with parse_opt has fields: {NAME, KEY, ARG, FLAGS, DOC}.
- Only used for option arguments.
+ Only used for option arguments with one character key.
 */
 static struct argp_option options[] =
 {
@@ -33,7 +34,7 @@ static struct argp_option options[] =
 // This struct is used to communicate with parse_opt
 struct arguments
 {
-  char *args[MAX_INPUT_CMDS]; // Accepts maxmimum command length (6) + 10 additional args
+  char *args[MAX_INPUT_CMDS]; // Accepts maxmimum command length (8) + 6 additional args
   char *out_file;             // Argument for -o
   char *sigterm_timeout;      // Argument for -t
 };
@@ -58,7 +59,7 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
     case ARGP_KEY_ARG:
       if (state->arg_num >= MAX_INPUT_CMDS)
 	  {
-		printf("The maximum number of optional commands is 10.\n");
+		printf("The maximum number of optional commands is 12.\n");
 	    argp_usage(state); // !!! not sure what this does
 	  }
       arguments->args[state->arg_num] = arg; // !!! or this
@@ -81,12 +82,12 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 // The parser for argp
 static struct argp argp = { options, parse_opt, args_doc, doc };
 
-void sendMessage(int fd, const char *msg)
+void sendMessage(int port, const char *msg)
 {
     int len = strlen(msg);
     uint32_t netLen = htonl(len);
-    send(fd, &netLen, sizeof(netLen), 0);
-    if (send(fd, msg, len, 0) != len) {
+    send(port, &netLen, sizeof(netLen), 0);
+    if (send(port, msg, len, 0) != len) {
         fprintf(stderr, "send did not send all data\n");
         exit(1);
     }
@@ -102,16 +103,20 @@ int main(int argc, char **argv)
     // Send all input to argp_parse
     argp_parse (&argp, argc, argv, 0, 0, &arguments);
     
-    printf ("address = %s\nport = %s\n OUTPUT_FILE = %s\nSIGTERM_TIMEOUT = %s\n",
-          arguments.args[0], arguments.args[1],
-          arguments.out_file,
-          arguments.sigterm_timeout);
-	/*
+    /* Input is stored in arguments struct as address then port followed by two or three args and additional args as follows
+          
+    */ 
+    
+    /* Process the input */
+    
+    /* Create the connection to send on */
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd == -1) {
         perror("socket() failed");
         return 1;
-    }
+    } else if (fd == 0) {
+		printf("fd was 0");
+	}
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -127,14 +132,31 @@ int main(int argc, char **argv)
         perror("connect() failed");
         return 1;
     }
-
-    sendMessage(fd, cmd_attempt);
+    
+    /* Send the message to overseer */
+    for (int i = 0; i <= MAX_INPUT_CMDS; i++) {
+		if (arguments.args[i] == NULL) { arguments.args[i] = "empty"; }
+	}
+    char *message = (char*)malloc(MSG_MAX_SIZE * sizeof(char));
+    sprintf(message, "address: %s port: %s out_file: %s\nSIGTERM = %s\nARG2 = %s ARG3 = %s\nARG4 = %s ARG5 = %s ARG6 = %s ARG7 = %s ARG8 = %s ARG9 = %s ARG10 = %s OPTIONAL_ARG11 = %s\n",
+						arguments.args[0], arguments.args[1], // address and port must be first in the order
+						arguments.out_file,
+					    arguments.sigterm_timeout,
+						arguments.args[2], // expect filename, -log or mem or memkill
+					    arguments.args[3], // the corresponding value to arg[2]
+					    arguments.args[4], arguments.args[5],
+					    arguments.args[6], arguments.args[7],
+					    arguments.args[8], arguments.args[9], 
+					    arguments.args[10], arguments.args[11]); //  (Ahmed pls make arbitrary amount can we multipy a string in a #define?)
+	printf("Sending message to Overseer...\n");
+    sendMessage(fd, message);
+    printf("Controller terminating...\n");
 
     if (shutdown(fd, SHUT_RDWR) == -1) {
         perror("shutdown() failed");
         return 1;
     }
 
-    close(fd); */
+    close(fd);
     return 0;
 }
