@@ -16,7 +16,7 @@ char *recvMessage(int fd)
         fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
         exit(1);
     }
-    int len = ntohl(netLen);
+    int len = ntohs(netLen);
     msg = malloc(len + 1);
     if (recv(fd, msg, len, 0) != len) {
         fprintf(stderr, "recv got invalid length msg\n");
@@ -42,7 +42,7 @@ int main()
     memset(&addr, 0, sizeof(addr));
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(12345);
+    addr.sin_port = htonl(12345);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
         perror("bind() failed");
@@ -65,7 +65,9 @@ int main()
 
     // Do stuff with socket
     char *msg1 = recvMessage(clientfd);
-    printf("msg1 received: %s\n", msg1);
+    printf("msg1 received: \n%s\n", msg1);
+    char *msg2 = recvMessage(clientfd);
+    printf("msg2 received: \n%s\n", msg2);
 
     free(msg1);
 

@@ -14,7 +14,7 @@
 #include <argp.h>
 #define MAX_INPUT_CMDS 12 // Max number of commands allowed
 #define MIN_INPUT_CMDS 3 // "address port mem" is the shortest accepted input
-#define MSG_MAX_SIZE 300
+#define MSG_MAX_SIZE 250
 
 // Program documentation
 static char doc[] = "-- CAB403 2020 -- by Ahmed and Pat --";
@@ -82,12 +82,12 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 // The parser for argp
 static struct argp argp = { options, parse_opt, args_doc, doc };
 
-void sendMessage(int port, const char *msg)
+void sendMessage(int fd, const char *msg)
 {
     int len = strlen(msg);
-    uint32_t netLen = htonl(len);
-    send(port, &netLen, sizeof(netLen), 0);
-    if (send(port, msg, len, 0) != len) {
+    uint32_t netLen = htons(len);
+    send(fd, &netLen, sizeof(netLen), 0);
+    if (send(fd, msg, len, 0) != len) {
         fprintf(stderr, "send did not send all data\n");
         exit(1);
     }
@@ -102,10 +102,6 @@ int main(int argc, char **argv)
     
     // Send all input to argp_parse
     argp_parse (&argp, argc, argv, 0, 0, &arguments);
-    
-    /* Input is stored in arguments struct as address then port followed by two or three args and additional args as follows
-          
-    */ 
     
     /* Process the input */
     
@@ -125,7 +121,7 @@ int main(int argc, char **argv)
     }
 
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(12345);
+    addr.sin_port = htonl(12345);
 
     // connect
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
@@ -138,7 +134,7 @@ int main(int argc, char **argv)
 		if (arguments.args[i] == NULL) { arguments.args[i] = "empty"; }
 	}
     char *message = (char*)malloc(MSG_MAX_SIZE * sizeof(char));
-    sprintf(message, "address: %s port: %s out_file: %s\nSIGTERM = %s\nARG2 = %s ARG3 = %s\nARG4 = %s ARG5 = %s ARG6 = %s ARG7 = %s ARG8 = %s ARG9 = %s ARG10 = %s OPTIONAL_ARG11 = %s\n",
+    sprintf(message, "address: %s port: %s out_file: %s\nSIGTERM: %s\nARG2 = %s ARG3 = %s\nARG4 = %s ARG5 = %s ARG6 = %s ARG7 = %s ARG8 = %s ARG9 = %s ARG10 = %s OPTIONAL_ARG11 = %s\n",
 						arguments.args[0], arguments.args[1], // address and port must be first in the order
 						arguments.out_file,
 					    arguments.sigterm_timeout,
@@ -149,6 +145,8 @@ int main(int argc, char **argv)
 					    arguments.args[8], arguments.args[9], 
 					    arguments.args[10], arguments.args[11]); //  (Ahmed pls make arbitrary amount can we multipy a string in a #define?)
 	printf("Sending message to Overseer...\n");
+	char *test = "TESTING...\n";
+	sendMessage(fd, test);
     sendMessage(fd, message);
     printf("Controller terminating...\n");
 
