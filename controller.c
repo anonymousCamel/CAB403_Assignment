@@ -85,7 +85,7 @@ static struct argp argp = { options, parse_opt, args_doc, doc };
 void sendMessage(int fd, const char *msg)
 {
     int len = strlen(msg);
-    uint32_t netLen = htons(len);
+    uint32_t netLen = htonl(len);
     send(fd, &netLen, sizeof(netLen), 0);
     if (send(fd, msg, len, 0) != len) {
         fprintf(stderr, "send did not send all data\n");
@@ -121,7 +121,7 @@ int main(int argc, char **argv)
     }
 
     addr.sin_family = AF_INET;
-    addr.sin_port = htonl(12345);
+    addr.sin_port = htons(12345);
 
     // connect
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
@@ -131,6 +131,7 @@ int main(int argc, char **argv)
     
     /* Send the message to overseer */
     for (int i = 0; i <= MAX_INPUT_CMDS; i++) {
+		// Set default to non-existent args
 		if (arguments.args[i] == NULL) { arguments.args[i] = "empty"; }
 	}
     char *message = (char*)malloc(MSG_MAX_SIZE * sizeof(char));
@@ -147,7 +148,7 @@ int main(int argc, char **argv)
 	printf("Sending message to Overseer...\n");
 	char *test = "TESTING...\n";
 	sendMessage(fd, test);
-    sendMessage(fd, message);
+    //sendMessage(fd, message);
     printf("Controller terminating...\n");
 
     if (shutdown(fd, SHUT_RDWR) == -1) {
