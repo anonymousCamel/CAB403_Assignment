@@ -14,7 +14,7 @@
 #include <argp.h>
 #define MAX_INPUT_CMDS 12 // Max number of commands allowed
 #define MIN_INPUT_CMDS 3 // "address port mem" is the shortest accepted input
-#define MSG_MAX_SIZE 250 // Size of the entire input argument
+#define MSG_MAX_SIZE 500 // Size of the entire input argument
 
 // Program documentation
 static char doc[] = "-- CAB403 2020 -- by Ahmed and Pat --";
@@ -130,29 +130,17 @@ int main(int argc, char **argv)
     }
     
     /* Send the message to overseer */
-    for (int i = 0; i <= MAX_INPUT_CMDS; i++) {
-		// Set default to non-existent args
-		if (arguments.args[i] == NULL) { arguments.args[i] = "empty"; }
-	}
 	
-	/* the following is an attempt to send over input string (after client-side checks for num args validity)
-	char *msg_sent = (char*)malloc(MSG_MAX_SIZE);
-	sprintf(msg_sent, "address: %s port: %s out_file: %s\nSIGTERM: %s\nARG2 = %s ARG3 = %s\nARG4 = %s ARG5 = %s ARG6 = %s ARG7 = %s ARG8 = %s ARG9 = %s ARG10 = %s OPTIONAL_ARG11 = %s\n",
-						arguments.args[0], arguments.args[1], // address and port must be first in the order
-						arguments.out_file,
-					    arguments.sigterm_timeout,
-						arguments.args[2], // expect filename, -log or mem or memkill
-					    arguments.args[3], // the corresponding value to arg[2]
-					    arguments.args[4], arguments.args[5],
-					    arguments.args[6], arguments.args[7],
-					    arguments.args[8], arguments.args[9], 
-					    arguments.args[10], arguments.args[11]); //  (Ahmed pls make arbitrary amount can we multipy a string in a #define?)
-    			*/
-    				    
-	printf("Sending message to Overseer...\n");
-	char *test = "TESTING...\n";
-	sendMessage(fd, test);
-    //sendMessage(fd, msg_sent);
+	/* the following is an attempt to send over input string  */
+	char msg_sent[MSG_MAX_SIZE];  // we need to make this able to handle arbitrary amount of optional args!!!!!!!!!
+	/*sprintf(msg_sent, "%s %s %s %s %s %s %s %s %s %s %s %s %s %s", arguments.args[0], arguments.args[1], 
+			arguments.out_file, arguments.sigterm_timeout, arguments.args[2], arguments.args[3], 
+			arguments.args[4], arguments.args[5], arguments.args[6], arguments.args[7], 
+			arguments.args[8], arguments.args[9], arguments.args[10], arguments.args[11]);*/
+	
+    sprintf(msg_sent, "%s %s %s %s %s\n", arguments.args[0], arguments.args[1], arguments.out_file, arguments.sigterm_timeout, arguments.args[2]);
+	printf("Controller sending input to Overseer...\n");
+    sendMessage(fd, msg_sent);
     printf("Controller terminating...\n");
 
     if (shutdown(fd, SHUT_RDWR) == -1) {

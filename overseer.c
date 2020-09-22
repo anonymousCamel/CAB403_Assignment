@@ -64,10 +64,10 @@ int main()
     }
 
     // Do stuff with socket
-    char *msg = recvMessage(clientfd);
-    printf("msg received: \n%s\n", msg);
+    char *input = recvMessage(clientfd);
+    printf("received: %s", input);
 
-    free(msg);
+    free(input);
 
     if (shutdown(clientfd, SHUT_RDWR) == -1) {
         perror("shutdown()");
