@@ -27,8 +27,20 @@ char *recvMessage(int fd)
     return msg;
 }
 
-int main()
+int main(int argc, char **argv)
 {
+	if (argc != 2) {
+		printf("Overseer must be called with port only.\n");
+		return 0;
+	}
+	
+	// Extract the port from the input
+    int port = atoi(argv[1]);
+    if (port == 0) {
+		printf("Port must be an integer.\n");
+		return 0;
+	}
+	
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd == -1) {
         perror("socket() failed");
@@ -42,7 +54,7 @@ int main()
     memset(&addr, 0, sizeof(addr));
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(12345);
+    addr.sin_port = htons(port);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
         perror("bind() failed");
