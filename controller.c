@@ -1,3 +1,4 @@
+#define _GNU_SOURCE // Used by asprintf()
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,9 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 
+// Request type enum
+enum request{file_processing, mem, memkill};
+
 /*
    Headers should all go in the header include file later !!!!!!!!!!
    IP Validation headers 
@@ -17,20 +21,19 @@
 // Used in IP Validation - thanks to TutorialsPoint: https://www.tutorialspoint.com/c-program-to-validate-an-ip-address
 int validate_ip(char *ip);
 int validate_number(char *str);
+
 /*
 	Headers for argp command line functions.
 */
 #include <argp.h>
-#define MAX_INPUT_CMDS 12 // Max number of commands allowed
 #define MIN_INPUT_CMDS 3 // "address port mem" is the shortest accepted input
 #define MSG_MAX_SIZE 500 // Size of the entire input argument
 #define ARG_MAX_SIZE 100 // Size of a given arg
-struct arguments init_empty_args(struct arguments arguments);
-void attempt_connection(struct arguments arguments);
+void attempt_connection(int argc);
 
 // Program documentation
 static char doc[] = "-- CAB403 2020 -- by Ahmed and Pat --";
-static char args_doc[] = "<address> <port> {[-o out_file] [-log log_file] [-t seconds] <file> [args ...]| mem [pid] | memkill <percent>}";
+static char args_doc[] = "<address> <port> {[-o out_file] [-log log_file] [-t seconds] <file> [args ...] | mem [pid] | memkill <percent>}";
 
 /*
  Options struct to communicate with parse_opt has fields: {NAME, KEY, ARG, FLAGS, DOC}.
@@ -47,11 +50,12 @@ static struct argp_option options[] =
 // This struct is used to communicate with parse_opt
 struct arguments
 {
-  char *args[MAX_INPUT_CMDS]; // Accepts maxmimum command length (8) + 6 additional args
   char *out_file;             // Argument for -o
   char *sigterm_timeout;      // Argument for -t
   char *log_flag;			  // Argument for -l (-log)
+  char *args[];				  // Flexible array must come last
 };
+struct arguments arguments; // Global declaration
 
 // This parser is field 2 in ARGP with parameters: KEY, ARG, STATE.
 static error_t parse_opt (int key, char *arg, struct argp_state *state)
@@ -65,24 +69,19 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
     case 'o':
       arguments->out_file = arg;
       break;
-     // If we found -t we capture the arguement in the arguements struct
+    // If we found -t we capture the arguement in the arguements struct
     case 't':
       arguments->sigterm_timeout = arg;
       break;
-      // All options must come before the filename so we know arg3 is the log_file if this flag is set to 'x'
+    // All options must come before the filename so we know arg3 is the log_file if this flag is set to 'x'
     case 'l':
 	  arguments->log_flag = arg;
       break;
-    // need to research !!!!
+	// Process the arguments
     case ARGP_KEY_ARG:
-      if (state->arg_num >= MAX_INPUT_CMDS)
-	  {
-		printf("The maximum number of optional commands is 12.\n");
-	    argp_usage(state); // !!! not sure what this does
-	  }
-      arguments->args[state->arg_num] = arg; // !!! or this
+      arguments->args[state->arg_num] = arg;
       break;
-    // need to research !!!!
+    // Minimum number of args
     case ARGP_KEY_END:
       if (state->arg_num < MIN_INPUT_CMDS)
 	  {
@@ -102,7 +101,7 @@ static struct argp argp = { options, parse_opt, args_doc, doc };
 /* 
  Transmit the message to Overseer
  */
-void sendMessage(int fd, const char *msg)
+void send_input(int fd, const char *msg)
 {
     int len = strlen(msg);
     uint32_t netLen = htonl(len);
@@ -119,7 +118,6 @@ void sendMessage(int fd, const char *msg)
 int main(int argc, char **argv)
 {
 	// Create and set default values
-	struct arguments arguments;
     arguments.out_file = "-";
     arguments.sigterm_timeout = "-";
     arguments.log_flag = "-";
@@ -133,28 +131,16 @@ int main(int argc, char **argv)
 		fprintf(stderr, "Could not connect to Overseer at <%s> <%s>\n", arguments.args[0], arguments.args[1]);
 		exit(0);
 	} else {
-		attempt_connection(init_empty_args(arguments));
+		attempt_connection(argc);
 	}
 	return 0;
-}
-/*
- Initialise any empty arguments
- */
-struct arguments init_empty_args(struct arguments arguments) 
-{
-	for (int i = 0; i < MAX_INPUT_CMDS; i++) {
-		if (arguments.args[i] == NULL) {
-			arguments.args[i] = "empty"; // this isn't working !!!!!!
-		}
-	}
-	return arguments;
 }
 		
 
 /*
  Create the connection to send on
  */
-void attempt_connection(struct arguments arguments)
+void attempt_connection(int argc)
 {
 			// Create a socket to communicate on
 			int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -182,23 +168,38 @@ void attempt_connection(struct arguments arguments)
 			addr.sin_port = htons(port);
 			
 
-			// connect
+			// Connect
 			if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
 				perror("connect() failed");
 			}
 			
 			/* Prepare to send the message to overseer */
-			/* the following is an attempt to send over input string  */
-			char msg_sent[MSG_MAX_SIZE];  // we need to make this able to handle arbitrary amount of optional args!!!!!!!!!
-			/*sprintf(msg_sent, "%s %s %s %s %s %s %s %s %s %s %s %s %s %s", arguments.args[0], arguments.args[1], 
-					arguments.out_file, arguments.sigterm_timeout, arguments.args[2], arguments.args[3], 
-					arguments.args[4], arguments.args[5], arguments.args[6], arguments.args[7], 
-					arguments.args[8], arguments.args[9], arguments.args[10], arguments.args[11]);*/
-			
-			sprintf(msg_sent, "%s %s %s %s %s %s\n", arguments.out_file, arguments.sigterm_timeout, arguments.log_flag, arguments.args[2], arguments.args[3], arguments.args[4]);
-			printf("Controller sending input to Overseer...\n");
-			sendMessage(fd, msg_sent);
-			printf("Controller terminating...\n");
+			char *msg_sent;
+			if (strcmp(arguments.args[2], "mem") == 0) {
+				if (argc == 4) {
+					asprintf(&msg_sent, "%d::", mem);
+				} else if (argc == 5) {
+					asprintf(&msg_sent, "%d::%s", mem, arguments.args[3]);
+				} else {
+					printf("Too many args given to mem.\n");
+					exit(0);
+				}
+			} else if (strcmp(arguments.args[2], "memkill") == 0) {
+				if (argc == 4) {
+					printf("Percent threshold for termination is required for memkill.\n");
+					exit(0);
+				} else if (argc == 5) {
+					asprintf(&msg_sent, "%d::%s", memkill, arguments.args[3]);
+				} else {
+					printf("Too many args given to memkill.\n");
+					exit(0);
+				}
+			} else {
+				asprintf(&msg_sent, "todo");
+			}
+				
+			//sprintf(msg_sent, "%s %s %s %s %s %s\n", arguments.out_file, arguments.sigterm_timeout, arguments.log_flag, arguments.args[2], arguments.args[3], arguments.args[4]);
+			send_input(fd, msg_sent);
 
 			if (shutdown(fd, SHUT_RDWR) == -1) {
 				perror("shutdown() failed");
@@ -206,6 +207,7 @@ void attempt_connection(struct arguments arguments)
 
 			close(fd);
 }
+
 /*
  IP Validation by TutorialsPoint - https://www.tutorialspoint.com/c-program-to-validate-an-ip-address
 */

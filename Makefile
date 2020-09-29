@@ -9,4 +9,6 @@ controller: controller.c
 run_overseer: overseer
 	./overseer 12345 &
 
+clean:
+	rm overseer && rm controller
 
