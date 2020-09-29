@@ -6,6 +6,8 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <time.h> // Used to print the date and time
+#include <arpa/inet.h>  // Used to extract client IP address
 
 char *recvMessage(int fd)
 {
@@ -77,7 +79,14 @@ int main(int argc, char **argv)
 
     // Do stuff with socket
     char *input = recvMessage(clientfd);
-    printf("received: %s", input);
+    time_t t = time(NULL);
+	struct tm tm = *localtime(&t);
+	
+	char *ip_addr = inet_ntoa(addr.sin_addr);
+	printf("%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
+	fflush(stdout);
+    printf("\nreceived: %s\n", input);
+    fflush(stdout);
 
     free(input);
 
