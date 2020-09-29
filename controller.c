@@ -173,8 +173,13 @@ void attempt_connection(struct arguments arguments)
 			}
 
 			addr.sin_family = AF_INET;
-			// I couldn't get the conversion right to use the port yet
-			addr.sin_port = htons(12345);
+			// Extract the port from the input
+			int port = atoi(arguments.args[1]);
+			if (port == 0) {
+				fprintf(stderr, "Could not connect to Overseer at <%s> <%s>\n", arguments.args[0], arguments.args[1]);
+				exit(0);
+			}
+			addr.sin_port = htons(port);
 			
 
 			// connect
