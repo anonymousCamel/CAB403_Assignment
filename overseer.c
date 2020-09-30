@@ -9,7 +9,7 @@
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
 
-char *recvMessage(int fd)
+char *recv_msg(int fd)
 {
     char *msg;
     uint32_t netLen;
@@ -78,7 +78,7 @@ int main(int argc, char **argv)
     }
 
     // Do stuff with socket
-    char *input = recvMessage(clientfd);
+    char *input = recv_msg(clientfd);
     time_t t = time(NULL);
 	struct tm tm = *localtime(&t);
 	

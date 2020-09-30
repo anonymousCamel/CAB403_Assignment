@@ -8,19 +8,33 @@
 #include <netinet/in.h>
 #include <unistd.h>
 #include <arpa/inet.h>
+#include <math.h>
+#include <stdbool.h>
 
 // Request type enum
 enum request{file_processing, mem, memkill};
 
 /*
    Headers should all go in the header include file later !!!!!!!!!!
-   IP Validation headers 
+   IP validation
 */
 #include <ctype.h>
 #define MAX_IP_ADDR_LEN 16 // Including '\0'
 // Used in IP Validation - thanks to TutorialsPoint: https://www.tutorialspoint.com/c-program-to-validate-an-ip-address
 int validate_ip(char *ip);
 int validate_number(char *str);
+
+/*
+ Numeric validation from https://rosettacode.org/wiki/Determine_if_a_string_is_numeric#C
+*/
+int is_num (const char * s)
+{
+    if (s == NULL || *s == '\0' || isspace(*s))
+      return 0;
+    char * p;
+    strtod (s, &p);
+    return *p == '\0';
+}
 
 /*
 	Headers for argp command line functions.
@@ -174,31 +188,49 @@ void attempt_connection(int argc)
 			}
 			
 			/* Prepare to send the message to overseer */
+			char usage_str[strlen(args_doc) + 1];
+			strcpy(usage_str, args_doc);
 			char *msg_sent;
+			bool valid = false;
+			
+			// Check if first arg after addr and port is mem command
 			if (strcmp(arguments.args[2], "mem") == 0) {
-				if (argc == 4) {
-					asprintf(&msg_sent, "%d::", mem);
-				} else if (argc == 5) {
-					asprintf(&msg_sent, "%d::%s", mem, arguments.args[3]);
-				} else {
-					printf("Too many args given to mem.\n");
-					exit(0);
-				}
+					// mem does not require an argument
+					if (argc == 4) {
+							asprintf(&msg_sent, "%d::", mem);
+							valid = true;
+					// One optional numerical argument allowed
+					} else if (argc == 5) {
+							// Check if the arg is numeric
+							if (is_num(arguments.args[3]) != 0) {
+								asprintf(&msg_sent, "%d::%s", mem, arguments.args[3]);
+								valid = true;
+							}
+					}
+			// Check is first arg after addr and port is memkill command
 			} else if (strcmp(arguments.args[2], "memkill") == 0) {
-				if (argc == 4) {
-					printf("Percent threshold for termination is required for memkill.\n");
-					exit(0);
-				} else if (argc == 5) {
-					asprintf(&msg_sent, "%d::%s", memkill, arguments.args[3]);
-				} else {
-					printf("Too many args given to memkill.\n");
-					exit(0);
-				}
+					// memkill requires one numerical argument
+					if (argc == 5) {
+							// Check if numeric
+							if (is_num(arguments.args[3]) != 0) {
+								float percent = strtod(arguments.args[3], NULL);
+								if (percent < 100 && percent > 0) {
+									asprintf(&msg_sent, "%d::%.2f", memkill, percent);
+									valid = true;
+								}
+							}
+					}
+			// Otherwise must be file processing command
 			} else {
 				asprintf(&msg_sent, "todo");
+				//sprintf(msg_sent, "%s %s %s %s %s %s\n", arguments.out_file, arguments.sigterm_timeout, arguments.log_flag, arguments.args[2], arguments.args[3], arguments.args[4]);
 			}
-				
-			//sprintf(msg_sent, "%s %s %s %s %s %s\n", arguments.out_file, arguments.sigterm_timeout, arguments.log_flag, arguments.args[2], arguments.args[3], arguments.args[4]);
+			
+			if (!valid) {
+				fprintf(stderr, "Usage: %s\n", usage_str);
+				exit(0);
+			}
+			
 			send_input(fd, msg_sent);
 
 			if (shutdown(fd, SHUT_RDWR) == -1) {
