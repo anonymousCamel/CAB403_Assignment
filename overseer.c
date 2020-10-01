@@ -177,28 +177,4 @@ int main(int argc, char **argv)
         // Could not create socket or was unable to bind IP to socket or both!
         return 1;
     }
-
-    
-    // // // Acknowledge receipt of message
-    // time_t t = time(NULL);
-	// struct tm tm = *localtime(&t);
-	// char *ip_addr = inet_ntoa(addr.sin_addr);
-	// fprintf(stdout, "%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
-	// // fflush(stdout);
-
-	// // Add the job to the queue
-	// queue(input);
-	
-	// // For observation only:
-    // fprintf(stdout, "\nreceived: %s\n", input);
-    // // fflush(stdout);
-    
-    // // Dequeue the job for observation
-    // char *display;
-	// asprintf(&display, dequeue());
-	// printf("%s was dequeued\n", display);
-	// fflush(stdout);
-	// free(display);
-	
-    // free(input);
 }
