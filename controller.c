@@ -10,6 +10,9 @@
 #include <arpa/inet.h>
 #include <math.h>
 #include <stdbool.h>
+#include <ctype.h>
+
+#include "shared_funcs.c" // Functions used by both programs
 
 // Request type enum
 enum request{file_processing, mem, memkill};
@@ -18,23 +21,12 @@ enum request{file_processing, mem, memkill};
    Headers should all go in the header include file later !!!!!!!!!!
    IP validation
 */
-#include <ctype.h>
 #define MAX_IP_ADDR_LEN 16 // Including '\0'
 // Used in IP Validation - thanks to TutorialsPoint: https://www.tutorialspoint.com/c-program-to-validate-an-ip-address
 int validate_ip(char *ip);
 int validate_number(char *str);
 
-/*
- Numeric validation from https://rosettacode.org/wiki/Determine_if_a_string_is_numeric#C
-*/
-int is_num (const char * s)
-{
-    if (s == NULL || *s == '\0' || isspace(*s))
-      return 0;
-    char * p;
-    strtod (s, &p);
-    return *p == '\0';
-}
+
 
 /*
 	Headers for argp command line functions.

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE // Used by asprintf()
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,9 +7,20 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <ctype.h>
+
+#include "shared_funcs.c" // Functions used by both programs
+
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
+#define MAX_WAITING_CONNECTIONS 10
 
+// Include the linked list queue implementation
+#include "queue.c"
+
+/*
+ Function to process a received message
+*/
 char *recv_msg(int fd)
 {
     char *msg;
@@ -29,11 +41,19 @@ char *recv_msg(int fd)
     return msg;
 }
 
+/*
+ Entry point of the Overseer program
+*/
 int main(int argc, char **argv)
-{
+{	
 	if (argc != 2) {
 		printf("Overseer must be called with port only.\n");
 		return 0;
+	} else {
+		if (is_num(argv[1]) == 0) {
+			printf("Port must be numerical only.\n");
+			return 0;
+		}
 	}
 	
 	// Extract the port from the input
@@ -63,7 +83,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (listen(fd, 10) == -1) { // 10 awaiting connections max
+    if (listen(fd, MAX_WAITING_CONNECTIONS) == -1) {
         perror("listen() failed");
         return 1;
     }
@@ -79,15 +99,28 @@ int main(int argc, char **argv)
 
     // Do stuff with socket
     char *input = recv_msg(clientfd);
+    
+    // Acknowledge receipt of message
     time_t t = time(NULL);
 	struct tm tm = *localtime(&t);
-	
 	char *ip_addr = inet_ntoa(addr.sin_addr);
 	printf("%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
 	fflush(stdout);
+	
+	// Add the job to the queue
+	queue(input);
+	
+	// For observation only:
     printf("\nreceived: %s\n", input);
     fflush(stdout);
-
+    
+    // Dequeue the job for observation
+    char *display;
+	asprintf(&display, dequeue());
+	printf("%s was dequeued\n", display);
+	fflush(stdout);
+	free(display);
+	
     free(input);
 
     if (shutdown(clientfd, SHUT_RDWR) == -1) {
