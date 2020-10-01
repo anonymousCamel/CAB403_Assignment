@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <unistd.h>
 #include <ctype.h>
+#include <stdbool.h>
 
 #include "shared_funcs.c" // Functions used by both programs
 
@@ -41,6 +42,51 @@ char *recv_msg(int fd)
     return msg;
 }
 
+
+/****
+ * Creates a Socket then attempts to bind an IPv4 Address to it
+ * 
+ * arguments:
+ *  outSocket: the integer that will hold the "file descriptor"/ID of the newly created Socket
+ *  port: The port to listen on
+ * 
+*/
+bool init(int *outSocket, int port)
+{
+    // Create socket
+    *outSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if(*outSocket != -1)
+    {
+        // Socket created successfully
+
+        // Allow the forcing of specified IP and Port to be used
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, true, 1);
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, true, 1);
+
+        // Give socket IPv4 Address
+        // a. Create IPv4 "definition"
+        struct sockaddr_in addr = {0};
+
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+
+        // b. Assign to Socket by "binding"
+        if (bind(*outSocket, (struct sockaddr *)&addr, sizeof(addr)) != -1) 
+        {
+            return true;
+        }
+        else perror("Could not bind IP to Socket: ");
+
+    }
+    else
+    {
+        // Server failed to create socket
+        perror("Failed to create socket: ");
+    }
+    return false;
+}
+
 /*
  Entry point of the Overseer program
 */
@@ -63,72 +109,96 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd == -1) {
-        perror("socket() failed");
+    int serverSocket; // The ID of the Socket
+
+    // Set up the Socket
+    if(init(&serverSocket, port))
+    {
+        // Everything went well and we have a socket that has an IP and port assigned to it
+
+        // Time to listen to the socket and accept any incoming connections
+        if(listen(serverSocket, MAX_WAITING_CONNECTIONS) != -1)
+        {
+            struct sockaddr_in clientaddr;
+            socklen_t clientaddr_len;
+            
+            bool runServer = true;
+            int clientSocket; // The socket ID of the last client communicated with
+            
+            while(runServer)
+            {
+                clientSocket = accept(serverSocket, &clientaddr, &clientaddr_len);
+                if (clientSocket != -1) 
+                {
+                    // Receive the message from client
+                    char *input = recv_msg(clientSocket);
+
+                    // Log connection to console
+                    time_t t = time(NULL);
+                    struct tm tm = *localtime(&t);
+                    char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+                    fprintf(stdout, "%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
+                    // fflush(stdout);
+                   
+                    // Begin queue business...
+                   
+                    // Add job to queue 
+                    queue(input);
+
+                    // Remove job from queue
+                    char *display;
+                    asprintf(&display, dequeue());
+                    printf("%s was dequeued\n", display);
+                    free(display);
+                    
+                    // Free the memory allocated for message
+                    free(input);
+
+                }
+                else
+                {
+                    // Could not create new socket for client
+                    perror("Could not accept incoming connection");
+                }
+            }
+
+            // Close the socket and tidy up
+            close(clientSocket);
+            close(serverSocket);
+        }
+        else
+        {
+            // Couldn't listen to the socket for some reason
+            perror("Could not listen to port: ");
+        }
+    }
+    else
+    {
+        // Could not create socket or was unable to bind IP to socket or both!
         return 1;
     }
-    int opt_enable = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt_enable, sizeof(opt_enable));
-    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &opt_enable, sizeof(opt_enable));
 
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
-        perror("bind() failed");
-        return 1;
-    }
-
-    if (listen(fd, MAX_WAITING_CONNECTIONS) == -1) {
-        perror("listen() failed");
-        return 1;
-    }
-
-    struct sockaddr clientaddr;
-    socklen_t clientaddr_len;
-
-    int clientfd = accept(fd, &clientaddr, &clientaddr_len);
-    if (clientfd == -1) {
-        perror("accept() failed");
-        return 1;
-    }
-
-    // Do stuff with socket
-    char *input = recv_msg(clientfd);
     
-    // Acknowledge receipt of message
-    time_t t = time(NULL);
-	struct tm tm = *localtime(&t);
-	char *ip_addr = inet_ntoa(addr.sin_addr);
-	printf("%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
-	fflush(stdout);
+    // // // Acknowledge receipt of message
+    // time_t t = time(NULL);
+	// struct tm tm = *localtime(&t);
+	// char *ip_addr = inet_ntoa(addr.sin_addr);
+	// fprintf(stdout, "%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
+	// // fflush(stdout);
+
+	// // Add the job to the queue
+	// queue(input);
 	
-	// Add the job to the queue
-	queue(input);
-	
-	// For observation only:
-    printf("\nreceived: %s\n", input);
-    fflush(stdout);
+	// // For observation only:
+    // fprintf(stdout, "\nreceived: %s\n", input);
+    // // fflush(stdout);
     
-    // Dequeue the job for observation
-    char *display;
-	asprintf(&display, dequeue());
-	printf("%s was dequeued\n", display);
-	fflush(stdout);
-	free(display);
+    // // Dequeue the job for observation
+    // char *display;
+	// asprintf(&display, dequeue());
+	// printf("%s was dequeued\n", display);
+	// fflush(stdout);
+	// free(display);
 	
-    free(input);
-
-    if (shutdown(clientfd, SHUT_RDWR) == -1) {
-        perror("shutdown()");
-        return 1;
-    }
-
-    close(clientfd);
-
-    close(fd);
+    // free(input);
 }
