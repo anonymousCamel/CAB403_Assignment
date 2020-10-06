@@ -21,6 +21,10 @@
 #include <arpa/inet.h>  // Used to extract client IP address
 #define MAX_WAITING_CONNECTIONS 10
 
+
+#define DEBUG
+
+
 // Include the linked list queue implementation
 #include "queue.c"
 
@@ -29,22 +33,59 @@
 */
 char *recv_msg(int fd)
 {
-    char *msg;
-    uint32_t netLen;
-    int recvLen = recv(fd, &netLen, sizeof(netLen), 0);
-    if (recvLen != sizeof(netLen)) {
-        // fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
-        // exit(1);
-    }
-    int len = ntohl(netLen);
-    msg = malloc(len + 1);
-    if (recv(fd, msg, len, 0) != len) {
-        // fprintf(stderr, "recv got invalid length msg\n");
-        // exit(1);
-    }
-    msg[len] = '\0';
 
-    return msg;
+    // THIS IMPLEMENTATION NEEDS TO BE TESTED
+    // FOR DATA LENGTH GREATER THAN 1 KB!
+
+    char *buffer = malloc(1000);
+    bool filled = false;
+    int received = 0;
+    int totalBytes = 0;
+
+    char tempBuffer[1000] = {'\0'};
+
+    while((received = recv(fd, &tempBuffer, sizeof(tempBuffer) - 2, 0)) > 0)
+    {
+        totalBytes += received;
+
+        tempBuffer[totalBytes + 1] = '\0';
+
+        // If the incoming request is larger than our buffer
+        // resize the buffer to accomidate the larger request
+        if(totalBytes > sizeof(tempBuffer) - 2)
+        {
+            buffer = realloc(buffer, totalBytes + received + 1);
+
+            if(buffer == NULL)
+            {
+                perror("Could not allocate enough memory for message");
+                
+                return NULL;
+            }
+        }
+        strcat(buffer, tempBuffer);
+    }
+
+
+    return buffer;
+    
+
+    // char *msg;
+    // uint32_t netLen;
+    // int recvLen = recv(fd, &netLen, sizeof(netLen), 0);
+    // if (recvLen != sizeof(netLen)) {
+    //     // fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
+    //     // exit(1);
+    // }
+    // int len = ntohl(netLen);
+    // msg = malloc(len + 1);
+    // if (recv(fd, msg, len, 0) != len) {
+    //     // fprintf(stderr, "recv got invalid length msg\n");
+    //     // exit(1);
+    // }
+    // msg[len] = '\0';
+
+    // return msg;
 }
 
 
@@ -250,7 +291,9 @@ int main(int argc, char **argv)
 
                     // Receive the message from client
                     char *input = recv_msg(clientSocket);
-
+#ifdef DEBUG
+                    printf("len: %d\n", strlen(input));
+#endif
                     if(strlen(input) > 0)
                     {                    
                         // Begin queue business...
@@ -259,16 +302,15 @@ int main(int argc, char **argv)
                         queue(input);
 
                         // Remove job from queue
-                        char *display;
-                        asprintf(&display, dequeue());
-                        lprintf("%s was dequeued", display);
-                        free(display);
+                        // char *display;
+                        // asprintf(&display, dequeue());
+                        // lprintf("%s was dequeued", display);
+                        // free(display);
                     }       
                     else
                     {
                         lprintf("empty request was provided");
                     }
-
 
                     lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
                     close(clientSocket);
