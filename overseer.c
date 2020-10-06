@@ -238,15 +238,15 @@ int main(int argc, char **argv)
             
             bool runServer = true;
             int clientSocket; // The socket ID of the last client communicated with
-            
+            int c = sizeof(struct sockaddr_in);
             while(runServer)
             {
-                clientSocket = accept(serverSocket, &clientaddr, &clientaddr_len);
+                clientSocket = accept(serverSocket, (struct sockaddr*)&clientaddr, (socklen_t *)&c);
                 if (clientSocket != -1) 
                 {
                     // Log connection to console
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                    lprintf("connection received from %s %d", ip_addr, clientaddr.sin_port);
+                    lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
                     // Receive the message from client
                     char *input = recv_msg(clientSocket);
@@ -270,7 +270,7 @@ int main(int argc, char **argv)
                     }
 
 
-                    lprintf("Closing connection with %s %d", ip_addr, clientaddr.sin_port);
+                    lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
                     close(clientSocket);
                                  
                     // Free the memory allocated for message
