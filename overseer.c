@@ -10,6 +10,11 @@
 #include <ctype.h>
 #include <stdbool.h>
 
+#include <sys/shm.h>
+#include <sys/wait.h>
+
+#include<stdarg.h>
+
 #include "shared_funcs.c" // Functions used by both programs
 
 #include <time.h> // Used to print the date and time
@@ -29,13 +34,13 @@ char *recv_msg(int fd)
     int recvLen = recv(fd, &netLen, sizeof(netLen), 0);
     if (recvLen != sizeof(netLen)) {
         fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
-        exit(1);
+        // exit(1);
     }
     int len = ntohl(netLen);
     msg = malloc(len + 1);
     if (recv(fd, msg, len, 0) != len) {
         fprintf(stderr, "recv got invalid length msg\n");
-        exit(1);
+        // exit(1);
     }
     msg[len] = '\0';
 
@@ -87,6 +92,101 @@ bool init(int *outSocket, int port)
     return false;
 }
 
+
+// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
+void lprintf(const char *format, ...)
+{
+
+    char buffer[512] = "";  
+    va_list args;
+
+
+    va_start(args,format);
+    vsnprintf(buffer, 512, format, args);
+    va_end(args);   
+
+    time_t t = time(NULL);
+    struct tm tm = *localtime(&t);
+
+    printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+}
+
+
+/****
+ * Executes a process
+ * return: The Process ID
+ * 
+*/
+int ExecuteProcess(const char *process, const char* argv, int* outVal)
+{
+    // Create a new child process that will be "swapped" with
+    // the target process
+    bool createdProcessSuccess = false;
+
+    // Create shared memory space that will be used
+    // to store the boolean variable above
+    // int shmID = shmget(IPC_PRIVATE, 1, SHM_R | SHM_W);
+
+    ///
+    /// THIS HAS BEEN POSSIBLY (TEMPORARILY?) CHANGED. INSTEAD, I JUST RETURN
+    /// 234 FROM THE CHILD PROCESS TO SIGNIFY THAT IT FAILED TO RUN. THIS IS
+    /// SIMPLER THAN CREATING A SHARED MEMORY REGION, BUT SHOULD CHECK WITH
+    /// TUTOR.
+    ///
+
+    // if(shmID > 0)
+    // {
+        
+    // }
+    // else
+    // {
+    //     perror("Could not create shared memory region");
+    // }
+    
+
+    pid_t childPID = fork();
+
+    if(childPID != -1)
+    {
+        // Execute the process on the child process
+        if(childPID == 0)
+        {
+            // Attempt to execute the process by swapping the forked process with the "image" of the target executable
+            if(execv(process, argv) == -1)
+            {        
+                // Kill the child process with a special return value of 234
+                exit(234);
+            }
+        }
+        else
+        {
+            // Parent code
+            int status;
+            wait(&status);
+            *outVal = status;
+
+            if(WEXITSTATUS(status) == 234)
+            {
+                return -1;
+            }
+            else
+            {
+                // Return the ID of the newly created process to the parent process
+                // if the process was able to successfully executed, else -1 will be
+                // returned at the end of the function
+                return childPID;
+            }
+            
+        }
+    }
+    else
+    {
+        perror("Could not execute process: ");
+    }
+
+    return -1;
+}
+
 /*
  Entry point of the Overseer program
 */
@@ -102,6 +202,20 @@ int main(int argc, char **argv)
 		}
 	}
 	
+    // lprintf("Attempting to execute %s\n", "waw");
+    // int retVal = 0;
+    // pid_t pID = ExecuteProcess("waw", "123", &retVal);
+    // if(pID != -1)
+    // {
+    //     lprintf("%s has been executed with pid %d\n", "test", pID);
+    //     lprintf("%d has terminated with status code %d\n", pID, WEXITSTATUS(retVal));
+    // }
+    // else
+    // {
+    //     lprintf("could not execute %s %s\n", "waw", 123);
+    // }
+
+
 	// Extract the port from the input
     int port = atoi(argv[1]);
     if (port == 0) {
@@ -134,11 +248,8 @@ int main(int argc, char **argv)
                     char *input = recv_msg(clientSocket);
 
                     // Log connection to console
-                    time_t t = time(NULL);
-                    struct tm tm = *localtime(&t);
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                    fprintf(stdout, "%d-%02d-%02d %02d:%02d:%02d - connection received from %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ip_addr);
-                    // fflush(stdout);
+                    lprintf("connection received from %s\n", ip_addr);
                    
                     // Begin queue business...
                    
@@ -148,7 +259,7 @@ int main(int argc, char **argv)
                     // Remove job from queue
                     char *display;
                     asprintf(&display, dequeue());
-                    printf("%s was dequeued\n", display);
+                    lprintf("%s was dequeued\n", display);
                     free(display);
                     
                     // Free the memory allocated for message
