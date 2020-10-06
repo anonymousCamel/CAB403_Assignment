@@ -33,13 +33,13 @@ char *recv_msg(int fd)
     uint32_t netLen;
     int recvLen = recv(fd, &netLen, sizeof(netLen), 0);
     if (recvLen != sizeof(netLen)) {
-        fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
+        // fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
         // exit(1);
     }
     int len = ntohl(netLen);
     msg = malloc(len + 1);
     if (recv(fd, msg, len, 0) != len) {
-        fprintf(stderr, "recv got invalid length msg\n");
+        // fprintf(stderr, "recv got invalid length msg\n");
         // exit(1);
     }
     msg[len] = '\0';
@@ -119,9 +119,8 @@ void lprintf(const char *format, ...)
 */
 int ExecuteProcess(const char *process, const char* argv, int* outVal)
 {
-    // Create a new child process that will be "swapped" with
-    // the target process
-    bool createdProcessSuccess = false;
+    
+    // bool createdProcessSuccess = false;
 
     // Create shared memory space that will be used
     // to store the boolean variable above
@@ -143,7 +142,8 @@ int ExecuteProcess(const char *process, const char* argv, int* outVal)
     //     perror("Could not create shared memory region");
     // }
     
-
+    // Create a new child process that will be "swapped" with
+    // the target process
     pid_t childPID = fork();
 
     if(childPID != -1)
@@ -244,24 +244,35 @@ int main(int argc, char **argv)
                 clientSocket = accept(serverSocket, &clientaddr, &clientaddr_len);
                 if (clientSocket != -1) 
                 {
+                    // Log connection to console
+                    char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+                    lprintf("connection received from %s %d", ip_addr, clientaddr.sin_port);
+
                     // Receive the message from client
                     char *input = recv_msg(clientSocket);
 
-                    // Log connection to console
-                    char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                    lprintf("connection received from %s %d\n", ip_addr, clientaddr.sin_port);
-                   
-                    // Begin queue business...
-                   
-                    // Add job to queue 
-                    queue(input);
-
-                    // Remove job from queue
-                    char *display;
-                    asprintf(&display, dequeue());
-                    lprintf("%s was dequeued\n", display);
-                    free(display);
+                    if(strlen(input) > 0)
+                    {                    
+                        // Begin queue business...
                     
+                        // Add job to queue 
+                        queue(input);
+
+                        // Remove job from queue
+                        char *display;
+                        asprintf(&display, dequeue());
+                        lprintf("%s was dequeued", display);
+                        free(display);
+                    }       
+                    else
+                    {
+                        lprintf("empty request was provided");
+                    }
+
+
+                    lprintf("Closing connection with %s %d", ip_addr, clientaddr.sin_port);
+                    close(clientSocket);
+                                 
                     // Free the memory allocated for message
                     free(input);
 
@@ -272,9 +283,7 @@ int main(int argc, char **argv)
                     perror("Could not accept incoming connection");
                 }
             }
-
             // Close the socket and tidy up
-            close(clientSocket);
             close(serverSocket);
         }
         else
