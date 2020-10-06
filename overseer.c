@@ -249,7 +249,7 @@ int main(int argc, char **argv)
 
                     // Log connection to console
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                    lprintf("connection received from %s\n", ip_addr);
+                    lprintf("connection received from %s %d\n", ip_addr, clientaddr.sin_port);
                    
                     // Begin queue business...
                    
