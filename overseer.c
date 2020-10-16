@@ -158,30 +158,112 @@ void lprintf(const char *format, ...)
  * return: The Process ID
  * 
 */
-int ExecuteProcess(const char *process, const char* argv, int* outVal)
+int ExecuteProcess(const char *executionString, int* outVal)
 {
     
-    // bool createdProcessSuccess = false;
+    // Extract process and argv from execution string
+    // To do that, a quick and simple of could be to
+    // ommit the first "word" in the string as that 
+    // is the file to be executed. That means, anything
+    // after the first word is just argv
+    
+    int lenOfTarget = 0;// the length of the name of the file to be executed
+    for(lenOfTarget; lenOfTarget < strlen(executionString); lenOfTarget++)
+    {
+        // Once we reach the first space, break
+        if(executionString[lenOfTarget] == ' ')
+            break;
+    }
 
-    // Create shared memory space that will be used
-    // to store the boolean variable above
-    // int shmID = shmget(IPC_PRIVATE, 1, SHM_R | SHM_W);
+    int len = strlen(executionString); // Length of the entire execution string
 
-    ///
-    /// THIS HAS BEEN POSSIBLY (TEMPORARILY?) CHANGED. INSTEAD, I JUST RETURN
-    /// 234 FROM THE CHILD PROCESS TO SIGNIFY THAT IT FAILED TO RUN. THIS IS
-    /// SIMPLER THAN CREATING A SHARED MEMORY REGION, BUT SHOULD CHECK WITH
-    /// TUTOR.
-    ///
+    char *process = calloc(lenOfTarget + 1, sizeof(char)); // the name of the file to be executed, +1 for null terminator
 
-    // if(shmID > 0)
-    // {
+    strncpy(process, executionString, lenOfTarget);
+    process[lenOfTarget + 1] = '\0';
+
+    char **argv = NULL; // The arguments that were passed
+
+    int numArgs = 0;
+
+    // Make sure that there are arguments passed as well
+    // if len - lenOfTarget == 0 then it means that no arguments
+    // were passed
+    if(len - lenOfTarget > 0)
+    {
+
+        // Start constructing argv
+
+        // Allocate space for the first pointer/argument
+        argv = calloc(1, sizeof(char*));
+
+        // Loop through the execution string starting just after the target process
+        int beginIndex = lenOfTarget + 1;
+        int endIndex = 0;
         
-    // }
-    // else
-    // {
-    //     perror("Could not create shared memory region");
-    // }
+        for(int i = beginIndex; i < len; i++)
+        {
+            // If we hit a white space or the end of the string
+            if(executionString[i] == ' ' || i + 1 - len == 0)
+            {
+                numArgs++;
+
+                // If we're at the very last character
+                if(i + 1 - len == 0)
+                {
+                    // If we're at the very end of the arguemnt list, then
+                    // we should not need to worry about spaces
+                    endIndex = i;
+                }
+                else endIndex = i - 1;
+
+                int strLen = (endIndex - beginIndex) + 2;
+
+                // If we're not at the first argument
+                if(beginIndex != lenOfTarget + 1)
+                {
+                    // Resize argv to accomidate the new argument
+                    argv = realloc(argv, numArgs * sizeof(char*));
+
+                    // Allocate space for the argument
+                    argv[numArgs - 1] = calloc(strLen, sizeof(char));
+
+                    // Place the argument into the newly allocated space
+                    strncpy(argv[numArgs - 1], executionString + beginIndex, strLen);    
+
+                    // argv[numArgs - 1][strLen - 1] = '\0';              
+                }
+                else
+                {
+                    // If we're at the very first argument, we can just make argv point to it
+                    // as there is space already allocated
+
+                    argv[0] = calloc(strLen, sizeof(char));
+
+                    // Place string into new space
+                    strncpy(argv[0], executionString + lenOfTarget + 1, strLen - 1);
+
+                    // argv[0][strLen - 1] = '\0';
+                }
+
+                // If we're at the very last character
+                if(i + 1 - len == 0)
+                {
+                    beginIndex = endIndex;   
+
+                    // Set the very last index to NULL for execv
+                    argv = realloc(argv, 1 + numArgs * sizeof(char*));
+                    argv[numArgs] = NULL;
+                }
+                else beginIndex = endIndex + 2;
+            }
+        }
+    }
+
+    for(int i = 0; i < numArgs; i++)
+    {
+        printf("ARG[%d]: %s\n", i, argv[i]);
+    }
     
     // Create a new child process that will be "swapped" with
     // the target process
@@ -193,8 +275,16 @@ int ExecuteProcess(const char *process, const char* argv, int* outVal)
         if(childPID == 0)
         {
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
+
+            printf("PROCESSS: %s\n", process);
             if(execv(process, argv) == -1)
             {        
+                perror("execv ");
+                // free process and argv in child process since execv failed
+                free(process);
+                for(int i = 0; i < numArgs; i++)
+                    free(argv[i]);
+                free(argv);
                 // Kill the child process with a special return value of 234
                 exit(234);
             }
@@ -205,6 +295,12 @@ int ExecuteProcess(const char *process, const char* argv, int* outVal)
             int status;
             wait(&status);
             *outVal = status;
+
+            // free process and argv in parent
+            free(process);
+            for(int i = 0; i < numArgs; i++)
+                free(argv[i]);
+            free(argv);
 
             if(WEXITSTATUS(status) == 234)
             {
@@ -243,20 +339,6 @@ int main(int argc, char **argv)
 		}
 	}
 	
-    // lprintf("Attempting to execute %s\n", "waw");
-    // int retVal = 0;
-    // pid_t pID = ExecuteProcess("waw", "123", &retVal);
-    // if(pID != -1)
-    // {
-    //     lprintf("%s has been executed with pid %d\n", "test", pID);
-    //     lprintf("%d has terminated with status code %d\n", pID, WEXITSTATUS(retVal));
-    // }
-    // else
-    // {
-    //     lprintf("could not execute %s %s\n", "waw", 123);
-    // }
-
-
 	// Extract the port from the input
     int port = atoi(argv[1]);
     if (port == 0) {
@@ -290,16 +372,61 @@ int main(int argc, char **argv)
                     lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
                     // Receive the message from client
-                    char *input = recv_msg(clientSocket);
-#ifdef DEBUG
-                    printf("len: %d\n", strlen(input));
-#endif
-                    if(strlen(input) > 0)
+                    char *request = recv_msg(clientSocket);
+
+                    #ifdef DEBUG
+                    printf("len: %d\n", strlen(request));
+                    #endif
+
+                    if(strlen(request) > 0)
                     {                    
+                    
+                        lprintf("Received: %s", request);
+                
+                        // Since this an an unkown request coming in
+                        // we should check what sort of content is in it
+                        // i.e. what type of request did the controller send?
+                        if(!strcmp("mem", request))
+                        {
+                            // Handle mem request
+                            #ifdef DEBUG
+                            printf("Received MEM request\n");
+                            #endif
+                        }
+                        else if(!strcmp("memkill", request))
+                        {
+                            // Handle memkill
+                            #ifdef DEBUG
+                            printf("Received MEMKILL request\n");
+                            #endif
+                        }
+                        else
+                        {
+                            // Handle file
+                            #ifdef DEBUG
+                            printf("Received FILE request\n");
+                            #endif
+
+                            int status;
+
+                            lprintf("Attempting to execute %s\n", request);
+                            pid_t pID = ExecuteProcess(request, &status);
+                            if(pID != -1)
+                            {
+                                lprintf("%s has been executed with pid %d\n", request, pID);
+                                lprintf("%d has terminated with status code %d\n", pID, WEXITSTATUS(status));
+                            }
+                            else
+                            {
+                                lprintf("could not execute %s\n", request);
+                            }
+                        }
+                        
+
                         // Begin queue business...
                     
                         // Add job to queue 
-                        queue(input);
+                        // queue(request);
 
                         // Remove job from queue
                         // char *display;
@@ -315,8 +442,8 @@ int main(int argc, char **argv)
                     lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
                     close(clientSocket);
                                  
-                    // Free the memory allocated for message
-                    free(input);
+                    // Free the memory allocated for request
+                    free(request);
 
                 }
                 else

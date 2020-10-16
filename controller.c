@@ -83,10 +83,41 @@ int main(int argc, char **argv)
 				{
 					// Handle file
 
-					// Allocate enough memory for the string containing the file and its arguments
-					request = malloc(strlen(argv[3]));
-					strcpy(request, argv[3]);
+					// Since an "infinite" number of arguments is allowed, we need to
+					// find out the total length of the message to send. To do this,
+					// we can just see how many arguments we have (argc), subtract
+					// two, as they are the IP and Port, then the result is the number
+					// of arguments passed through.
 
+					int totalLength = 0;
+					const int numArgs = argc - 3;
+
+					// Get the length of each argument passed through
+					// then add that to totalLength
+					for(int i = 0; i < numArgs; i++)
+					{
+						totalLength += strlen(argv[3 + i]);
+					}
+
+					// accomdiate space for the white spaces after each argument, except the last one, 
+					// hence the subtraction of 1
+					totalLength += argc - 1; 
+
+					// Allocate enough memory for the string containing the file and its arguments
+					request = malloc(totalLength);
+
+					// Copy all of the arguments to request
+					for(int i = 0; i < numArgs; i++)
+					{
+						strcat(request, argv[3 + i]);
+
+						// If this is not the last argument
+						// add a white space after the argument
+						if(i != numArgs - 1)
+						{
+							strcat(request, " ");
+						}
+					}
 					requestSize = strlen(request);
 				}
 
