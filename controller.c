@@ -47,7 +47,7 @@ int main(int argc, char **argv)
 	int requestSize; // Size of request in bytes
 	char *request; // The actual request to be sent to server/overseer
 
-	if(argc < 3)
+	if((argc == 4 && !strcmp(argv[3], "--help")) || argc < 3)
 	{
 		bad_usage:
 		printf(USAGE_STRING);
@@ -140,9 +140,9 @@ int main(int argc, char **argv)
 					if(connect(mainSocket, &overseerAddr, sizeof(struct sockaddr_in)) == 0)
 					{
 						// Connected successfully
-#ifdef DEBUG
+						#ifdef DEBUG
 						printf("Request: %s || Size: %d\n", request, requestSize);
-#endif
+						#endif
 						// Send request over to server/overseer
 
 						if(send(mainSocket, request, requestSize, 0) == requestSize)

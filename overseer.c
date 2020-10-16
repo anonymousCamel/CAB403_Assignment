@@ -13,6 +13,8 @@
 #include <sys/shm.h>
 #include <sys/wait.h>
 
+#include <fcntl.h> //open
+
 #include<stdarg.h>
 
 #include "shared_funcs.c" // Functions used by both programs
@@ -134,13 +136,20 @@ bool init(int *outSocket, int port)
 }
 
 
-// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
-void lprintf(const char *format, ...)
-{
+// This is a bit of a hack, but essentially
+// _lprintf had a previous implementation
+// that did not allow to output to a specific file
+// so, to avoid ugly code and having to change
+// a bunch of things, I've instead just made this macro
+// that allows the previous call to _lprintf to work just fine
+// but now it also accepts a file name at the beginning.
+#define lprintf(...) _lprintf(NULL, __VA_ARGS__)
 
+// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
+void _lprintf(char *filename, const char *format, ...)
+{
     char buffer[512] = "";  
     va_list args;
-
 
     va_start(args,format);
     vsnprintf(buffer, 512, format, args);
@@ -148,8 +157,26 @@ void lprintf(const char *format, ...)
 
     time_t t = time(NULL);
     struct tm tm = *localtime(&t);
-
-    printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+    if(filename == NULL)
+    {
+        printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+    }
+    else
+    {
+        FILE *file = fopen(filename, "a+");
+        if(file)
+        {
+            fprintf(file, "%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+            fflush(file);
+            fclose(file);
+        }
+        else
+        {
+            #ifdef DEBUG
+            perror("Could not open file ");
+            #endif
+        }   
+    }
 }
 
 
@@ -158,7 +185,7 @@ void lprintf(const char *format, ...)
  * return: The Process ID
  * 
 */
-int ExecuteProcess(const char *executionString, int* outVal)
+int ExecuteProcess(const char *executionString, int* outVal, char *outFileName)
 {
     
     // Extract process and argv from execution string
@@ -200,7 +227,7 @@ int ExecuteProcess(const char *executionString, int* outVal)
         // Loop through the execution string starting just after the target process
         int beginIndex = lenOfTarget + 1;
         int endIndex = 0;
-        
+
         for(int i = beginIndex; i < len; i++)
         {
             // If we hit a white space or the end of the string
@@ -262,7 +289,7 @@ int ExecuteProcess(const char *executionString, int* outVal)
 
     for(int i = 0; i < numArgs; i++)
     {
-        printf("ARG[%d]: %s\n", i, argv[i]);
+        lprintf("ARG[%d]: %s\n", i, argv[i]);
     }
     
     // Create a new child process that will be "swapped" with
@@ -274,6 +301,28 @@ int ExecuteProcess(const char *executionString, int* outVal)
         // Execute the process on the child process
         if(childPID == 0)
         {
+            // Handle -o flag if set
+            if(outFileName != NULL && strlen(outFileName) > 0)
+            {
+                // Open file
+                int file = open(outFileName, O_WRONLY | O_TRUNC | O_CREAT, S_IRUSR | S_IRGRP | S_IWGRP | S_IWUSR);
+                if(file)
+                {
+                    // Redirect stderror and stdout to file
+                    dup2(file, STDERR_FILENO);
+                    dup2(file, STDOUT_FILENO);
+
+                    close(file);
+                }
+                else
+                {
+                    #ifdef DEBUG
+                    perror("Could not open file ");
+                    #endif
+                }
+                
+            }
+
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
 
             printf("PROCESSS: %s\n", process);
@@ -322,6 +371,101 @@ int ExecuteProcess(const char *executionString, int* outVal)
     }
 
     return -1;
+}
+
+void HandleFile(char *request)
+{
+    int status;
+
+    // Check if the -o or -log flags are in the request
+
+    bool hasOFlag = false;
+    bool hasLogFlag = false;
+
+    char *outFileName = NULL; // The name of the output file for the -o flag
+    char *logFileName = NULL; // The name of the log file for the -log flag
+
+    char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
+    // Handle -o flag
+    if((posTemp = strstr(request, "-o")) != NULL)
+    {
+        // Allocate enough space for the file name, based on FILENAME_MAX,
+        // src: https://www.gnu.org/software/libc/manual/html_node/Limits-for-Files.html
+        outFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(posTemp, "-o %s", outFileName) != 1)
+        {
+            lprintf("Error: Could not extract output file name");
+        }
+        else
+        {
+            hasOFlag = true;
+
+            // Remove the -o flag and its argument from the request string
+            int flagLen = strlen(outFileName) + strlen("-o ") + 1;
+            // Remove the -o flag and filename from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
+
+        
+        #ifdef DEBUG
+        lprintf("SSCANF: %s", outFileName);
+        #endif
+    }
+    // Handle -log flag
+    if((posTemp = strstr(request, "-log")) != NULL)
+    {
+
+        logFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(posTemp, "-log %s", logFileName) != 1)
+        {
+            lprintf("Error: Could not extract log file name");
+        }
+        else
+        {
+            hasLogFlag = true;
+            int flagLen = strlen(logFileName) + strlen("-log ") + 1;
+
+            // Remove the -log flag and its argument from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
+
+        #ifdef DEBUG
+        lprintf("SSCANF: %s", logFileName);
+        #endif
+    }
+    
+    if(hasLogFlag)
+        _lprintf(logFileName, "Attempting to execute %s", request);
+    else
+        lprintf("Attempting to execute %s", request);
+    
+    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL);
+    if(pID != -1)
+    {
+        if(hasLogFlag)
+        {
+            _lprintf(logFileName, "%s has been executed with pid %d", request, pID);
+            _lprintf(logFileName, "%d has terminated with status code %d", pID, WEXITSTATUS(status));
+        }
+        else
+        {
+            lprintf("%s has been executed with pid %d", request, pID);
+            lprintf("%d has terminated with status code %d", pID, WEXITSTATUS(status));
+        }
+    }
+    else
+    {
+        if(hasLogFlag)
+            _lprintf(logFileName, "could not execute %s\n", request);
+        else
+            lprintf("could not execute %s\n", request);
+    }
+
+
+    free(logFileName);
+    free(outFileName);
 }
 
 /*
@@ -390,36 +534,24 @@ int main(int argc, char **argv)
                         {
                             // Handle mem request
                             #ifdef DEBUG
-                            printf("Received MEM request\n");
+                            lprintf("Received MEM request\n");
                             #endif
                         }
                         else if(!strcmp("memkill", request))
                         {
                             // Handle memkill
                             #ifdef DEBUG
-                            printf("Received MEMKILL request\n");
+                            lprintf("Received MEMKILL request\n");
                             #endif
                         }
                         else
                         {
                             // Handle file
                             #ifdef DEBUG
-                            printf("Received FILE request\n");
+                            lprintf("Received FILE request\n");
                             #endif
 
-                            int status;
-
-                            lprintf("Attempting to execute %s\n", request);
-                            pid_t pID = ExecuteProcess(request, &status);
-                            if(pID != -1)
-                            {
-                                lprintf("%s has been executed with pid %d\n", request, pID);
-                                lprintf("%d has terminated with status code %d\n", pID, WEXITSTATUS(status));
-                            }
-                            else
-                            {
-                                lprintf("could not execute %s\n", request);
-                            }
+                           HandleFile(request);
                         }
                         
 
