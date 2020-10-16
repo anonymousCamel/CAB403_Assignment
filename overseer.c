@@ -17,8 +17,6 @@
 
 #include<stdarg.h>
 
-#include "shared_funcs.c" // Functions used by both programs
-
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
 #define MAX_WAITING_CONNECTIONS 10
@@ -27,7 +25,13 @@
 #define DEBUG
 
 
-// Include the linked list queue implementation
+// Include the linked list queue implementation and POSIX threads
+#include <pthread.h>
+#define MAX_HELPER_THREADS 4
+pthread_cond_t conditional; // Thread condition var
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // Initialise the mutex
+pthread_t threads[MAX_HELPER_THREADS];
+pthread_t mainThread;
 #include "queue.c"
 
 /*
@@ -179,7 +183,6 @@ void _lprintf(char *filename, const char *format, ...)
     }
 }
 
-
 /****
  * Executes a process
  * return: The Process ID
@@ -189,7 +192,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName)
 {
     
     // Extract process and argv from execution string
-    // To do that, a quick and simple of could be to
+    // To do that, a quick and simple way could be to
     // ommit the first "word" in the string as that 
     // is the file to be executed. That means, anything
     // after the first word is just argv
@@ -325,7 +328,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName)
 
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
 
-            printf("PROCESSS: %s\n", process);
+            printf("PROCESS: %s\n", process);
             if(execv(process, argv) == -1)
             {        
                 perror("execv ");
@@ -468,36 +471,71 @@ void HandleFile(char *request)
     free(outFileName);
 }
 
+// Numeric validation from https://rosettacode.org/wiki/Determine_if_a_string_is_numeric#C
+int IsNumber (const char * s)
+{
+    if (s == NULL || *s == '\0' || isspace(*s))
+        return 0;
+    char * p;
+    strtod (s, &p);
+    return *p == '\0';
+}
+
 /*
- Entry point of the Overseer program
+ Function threads will execute
 */
-int main(int argc, char **argv)
-{	
-	if (argc != 2) {
-		printf("Overseer must be called with port only.\n");
-		return 0;
-	} else {
-		if (is_num(argv[1]) == 0) {
-			printf("Port must be numerical only.\n");
-			return 0;
-		}
-	}
+void HelperThreadsFunc()
+{
+	pthread_mutex_lock(&lock); // Only one thread can execute at a time
+	pthread_cond_wait(&conditional, &lock); // Wait for the signal for work
+	char* job = dequeue();
+	printf("debugging: JOB RETRIEVED = %s\n", job);
 	
-	// Extract the port from the input
-    int port = atoi(argv[1]);
-    if (port == 0) {
-		printf("Port must be an integer.\n");
-		return 0;
-	}
-	
-    int serverSocket; // The ID of the Socket
+	pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
+                
+    // Since this an an unknown request coming in
+    // we should check what sort of content is in it
+    // i.e. what type of request did the controller send?
+    if(!strcmp("mem", job))
+    {
+		// Handle mem request
+		#ifdef DEBUG
+		lprintf("Received MEM request\n");
+		#endif
+    }
+    else if(!strcmp("memkill", job))
+    {
+		// Handle memkill
+		#ifdef DEBUG
+		lprintf("Received MEMKILL request\n");
+		#endif
+    }
+    else
+    {
+		// Handle file
+        #ifdef DEBUG
+        lprintf("Received FILE request\n");
+        #endif
+
+        HandleFile(job);
+    }
+    // Wait for the next signal
+    pthread_cond_wait(&conditional, &lock);
+}
+
+/*
+ Function for the main thread
+*/
+void MainThreadFunc(int port)
+{
+	int serverSocket; // The ID of the Socket
 
     // Set up the Socket
     if(init(&serverSocket, port))
     {
         // Everything went well and we have a socket that has an IP and port assigned to it
-
         // Time to listen to the socket and accept any incoming connections
+        
         if(listen(serverSocket, MAX_WAITING_CONNECTIONS) != -1)
         {
             struct sockaddr_in clientaddr;
@@ -523,43 +561,12 @@ int main(int argc, char **argv)
                     #endif
 
                     if(strlen(request) > 0)
-                    {                    
-                    
-                        lprintf("Received: %s", request);
-                
-                        // Since this an an unkown request coming in
-                        // we should check what sort of content is in it
-                        // i.e. what type of request did the controller send?
-                        if(!strcmp("mem", request))
-                        {
-                            // Handle mem request
-                            #ifdef DEBUG
-                            lprintf("Received MEM request\n");
-                            #endif
-                        }
-                        else if(!strcmp("memkill", request))
-                        {
-                            // Handle memkill
-                            #ifdef DEBUG
-                            lprintf("Received MEMKILL request\n");
-                            #endif
-                        }
-                        else
-                        {
-                            // Handle file
-                            #ifdef DEBUG
-                            lprintf("Received FILE request\n");
-                            #endif
-
-                           HandleFile(request);
-                        }
+                    {                   
+						lprintf("Received: %s", request); 
+						// Add job to queue 
+                        queue(request);
                         
-
-                        // Begin queue business...
-                    
-                        // Add job to queue 
-                        // queue(request);
-
+						
                         // Remove job from queue
                         // char *display;
                         // asprintf(&display, dequeue());
@@ -583,19 +590,81 @@ int main(int argc, char **argv)
                     // Could not create new socket for client
                     perror("Could not accept incoming connection");
                 }
-            }
+            } // End of runserver while loop
             // Close the socket and tidy up
             close(serverSocket);
         }
         else
         {
             // Couldn't listen to the socket for some reason
-            perror("Could not listen to port: ");
+            perror("Could not listen to port");
         }
     }
     else
     {
         // Could not create socket or was unable to bind IP to socket or both!
-        return 1;
+        perror("Could not create socket and/or unable to bind IP to socket");
     }
+}
+
+/*
+ Create threads
+*/
+void InitThreads(int port)
+{
+	// Initialise the conditional to receive signals
+	int error = pthread_cond_init(&conditional, NULL);
+	if (error) printf("Could not init pthread_cond_t: %d", error);
+	
+	// Create the main thread
+	pthread_create(&mainThread, NULL, MainThreadFunc, NULL);
+	
+	// Create the helper threads
+	for (int i = 0; i < MAX_HELPER_THREADS; i++) {
+		pthread_create(&(threads[i]), NULL, HelperThreadsFunc, NULL);
+	}
+}
+
+/*
+ Helper thread cleanup
+*/
+void CleanupThreads()
+{
+	// Wait for threads to finish before terminating
+    for (int i = 0; i < MAX_HELPER_THREADS; i++) {
+		pthread_join(threads[i], NULL);
+	}
+	pthread_mutex_destroy(&lock);
+}
+
+/*
+ Entry point of the Overseer program
+*/
+int main(int argc, char **argv)
+{	
+	if (argc != 2) {
+		printf("Overseer must be called with port only.\n");
+		return 0;
+	} else {
+		if (IsNumber(argv[1]) == 0) {
+			printf("Port must be numerical only.\n");
+			return 0;
+		}
+	}
+	
+	// Extract the port from the input
+    int port = atoi(argv[1]);
+    if (port == 0) {
+		printf("Port must be an integer.\n");
+		return 0;
+	}
+	
+	// Create the threads including main thread
+	InitThreads(port);
+	
+    pthread_join(mainThread, NULL); // Wait for the main thread to finish before terminating
+    
+    CleanupThreads();
+    
+    return 0;
 }

@@ -37,7 +37,10 @@ void queue(char *job)
             rear = ptr;  
             rear->next = NULL;  
         }  
-    }  
+    }
+    // Let threads know there is work to do
+    int error = pthread_cond_signal(&conditional);
+    if (error) printf("Failed to signal threads in queue(): %d", error); 
 }
 
 // Return a job from the head of the queue and delete it
