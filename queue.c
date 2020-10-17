@@ -1,17 +1,9 @@
-/*
- Linked list implementation of queue, new elements are appended
- Inspired by https://www.javatpoint.com/linked-list-implementation-of-queue
-*/
-typedef struct node node_t;
-struct node {     
-    node_t *next;  
-    int socket;
-    struct sockaddr_in clientaddr;
-    socklen_t clientaddr_len;
-};
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
 
-node_t *front;
-node_t *rear;
+#include "queue.h"
 
 // Append a new job the back of the queue
 void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len)  
@@ -45,9 +37,9 @@ void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len
 }
 
 // Return a job from the head of the queue and delete it
-int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len)  
+int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len)
 {  
-	  int socket = NULL;
+	  int socket = 0;
 	  // If there are no elements we return NULL
     if(front != NULL) 
     {

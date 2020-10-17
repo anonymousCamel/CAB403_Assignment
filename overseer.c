@@ -15,7 +15,7 @@
 
 #include <fcntl.h> //open
 
-#include<stdarg.h>
+#include <stdarg.h>
 
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
@@ -32,7 +32,9 @@ pthread_cond_t conditional = PTHREAD_COND_INITIALIZER; // Thread condition var
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // Initialise the mutex
 pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
-#include "queue.c"
+#include "queue.h"
+
+#include "process.h"
 
 /*
  Function to process a received message
@@ -44,7 +46,6 @@ char *recv_msg(int fd)
     // FOR DATA LENGTH GREATER THAN 1 KB!
 
     char *buffer = malloc(1000);
-    bool filled = false;
     int received = 0;
     int totalBytes = 0;
 
@@ -199,8 +200,8 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
     // is the file to be executed. That means, anything
     // after the first word is just argv
     
-    int lenOfTarget = 0;// the length of the name of the file to be executed
-    for(lenOfTarget; lenOfTarget < strlen(executionString); lenOfTarget++)
+    int lenOfTarget;// the length of the name of the file to be executed
+    for(lenOfTarget = 0; lenOfTarget < strlen(executionString); lenOfTarget++)
     {
         // Once we reach the first space, break
         if(executionString[lenOfTarget] == ' ')
@@ -641,8 +642,8 @@ int main(int argc, char **argv)
         
         if(listen(serverSocket, MAX_WAITING_CONNECTIONS) != -1)
         {
-            struct sockaddr_in clientaddr;
-            socklen_t clientaddr_len;
+            struct sockaddr_in clientaddr = {0};
+            socklen_t clientaddr_len = 0;
             
             bool runServer = true;
             int clientSocket; // The socket ID of the last client communicated with
