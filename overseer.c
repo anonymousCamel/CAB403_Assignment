@@ -548,60 +548,44 @@ void HelperThreadsFunc(void *data)
 
         pthread_mutex_lock(&lock);
 
-        if (jobCount == 0)
-			pthread_cond_wait(&conditional, &lock);
-		
-		while (jobCount > 0)
-		{
-			// Check for termination before starting a new job
-			if(terminateThreads)
-				break; 
-				
-			// Process the job
-			struct sockaddr_in clientaddr = {0};
-			socklen_t clientaddr_len = 0;
+        int clientSocket = 0;
+        struct sockaddr_in clientaddr = {0};
+        socklen_t clientaddr_len = 0;
 
-			int clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+        // If there are no jobs, just wait
+        while((clientSocket = dequeue(&clientaddr, &clientaddr_len)) == 0)
+            pthread_cond_wait(&conditional, &lock);
 
-			printf("CLIENTSOCKET: %d\n", clientSocket);
+        // Process the job
+              
+        pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
 
-			// Wait for signal to work
-			// while(clientSocket == 0)
-			//     printf("WAIT CALLED\n");
-			//     pthread_cond_wait(&conditional, &lock);
-			//     clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+        if (clientSocket == 0) 
+        {
+            printf("Received invalid client socket \n");
+        }
+        else
+        {
+            if(clientaddr_len != 0)
+            {
+                HandleConnection(clientSocket);
 
-			// Signal received, try to grab job from queue
-			
-			pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
+                char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+                lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
-			if (clientSocket == NULL) 
-			{
-				printf("Received invalid client socket \n");
-			}
-			else
-			{
-				if(clientaddr_len != 0)
-				{
-					HandleConnection(clientSocket);
+                close(clientSocket);
+            }
+            else
+            {
+                sprintf(stderr, "Received empty socket data\n");
+            }      
+        }
+        
+        // Exclusive access to job counter
+        pthread_mutex_lock(&lock);
+        jobCount--;
+        pthread_mutex_unlock(&lock);
 
-					char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-					lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
-
-					close(clientSocket);
-				}
-				else
-				{
-					sprintf(stderr, "Received empty socket data\n");
-				}      
-			}
-			
-			// Exclusive access to job counter
-            pthread_mutex_lock(&lock);
-            jobCount--;
-            pthread_mutex_unlock(&lock);
-            
-		} // End jobCount while loop    
 	} // End terminateThreads while loop
 }
 
