@@ -304,6 +304,10 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
 
     if(childPID != -1)
     {
+
+        // Add child to process list
+        // process_list_add(process_create(childPID));
+
         // Execute the process on the child process
         if(childPID == 0)
         {
@@ -346,15 +350,17 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         }
         else
         {
-            if(logFileName != NULL)
-                _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
-            else
-                lprintf("%s has been executed with pid %d", process, childPID);
+            // if(logFileName != NULL)
+            //     _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
+            // else
+            //     lprintf("%s has been executed with pid %d", process, childPID);
 
             // Parent code
             int status;
             // Wait for the process to exit
             wait(&status);
+
+            // process_list_remove(childPID);
             
             *outVal = status;
 
@@ -551,10 +557,9 @@ void HelperThreadsFunc(void *data)
 
         int clientSocket = 0;
         struct sockaddr_in clientaddr = {0};
-        socklen_t clientaddr_len = 0;
 
         // If there are no jobs, just wait
-        while((clientSocket = dequeue(&clientaddr, &clientaddr_len)) == 0)
+        while((clientSocket = dequeue(&clientaddr)) == 0)
             pthread_cond_wait(&conditional, &lock);
 
         // Process the job
@@ -567,19 +572,13 @@ void HelperThreadsFunc(void *data)
         }
         else
         {
-            if(clientaddr_len != 0)
-            {
-                HandleConnection(clientSocket);
+           
+            HandleConnection(clientSocket);
 
-                char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
+            char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+            lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
-                close(clientSocket);
-            }
-            else
-            {
-                fprintf(stderr, "Received empty socket data\n");
-            }      
+            close(clientSocket); 
         }
 	} // End terminateThreads while loop
 }
@@ -637,17 +636,20 @@ int main(int argc, char **argv)
     // Set up the Socket
     if(init(&serverSocket, port))
     {
+
+        // Init process list
+        // process_list_init();
+
         // Everything went well and we have a socket that has an IP and port assigned to it
         // Time to listen to the socket and accept any incoming connections
         
         if(listen(serverSocket, MAX_WAITING_CONNECTIONS) != -1)
         {
             struct sockaddr_in clientaddr = {0};
-            socklen_t clientaddr_len = 0;
             
             bool runServer = true;
             int clientSocket; // The socket ID of the last client communicated with
-            int c = sizeof(struct sockaddr_in);
+            int c = sizeof(clientaddr);
             while(runServer)
             {
                 clientSocket = accept(serverSocket, (struct sockaddr*)&clientaddr, (socklen_t *)&c);	
@@ -661,7 +663,7 @@ int main(int argc, char **argv)
                     pthread_mutex_lock(&lock);
                     
                     // Add job to queue
-                    enqueue(clientSocket, clientaddr, clientaddr_len);
+                    enqueue(clientSocket, clientaddr);
                    
                     // Signal threads
                     pthread_cond_signal(&conditional);
@@ -683,6 +685,7 @@ int main(int argc, char **argv)
             // Close the socket and tidy up
             // Wait for threads to complete before we terminate
             CleanupThreads();
+            // process_list_cleanup();
             close(serverSocket);
         }
         else
