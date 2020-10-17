@@ -32,7 +32,6 @@ pthread_cond_t conditional = PTHREAD_COND_INITIALIZER; // Thread condition var
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // Initialise the mutex
 pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
-int jobCount = 0;
 #include "queue.c"
 
 /*
@@ -577,15 +576,9 @@ void HelperThreadsFunc(void *data)
             }
             else
             {
-                sprintf(stderr, "Received empty socket data\n");
+                fprintf(stderr, "Received empty socket data\n");
             }      
         }
-        
-        // Exclusive access to job counter
-        pthread_mutex_lock(&lock);
-        jobCount--;
-        pthread_mutex_unlock(&lock);
-
 	} // End terminateThreads while loop
 }
 
@@ -662,12 +655,11 @@ int main(int argc, char **argv)
                     // Log connection to console
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
                     lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
-                                 
+
                     pthread_mutex_lock(&lock);
                     
                     // Add job to queue
                     enqueue(clientSocket, clientaddr, clientaddr_len);
-                    jobCount++;
                    
                     // Signal threads
                     pthread_cond_signal(&conditional);
