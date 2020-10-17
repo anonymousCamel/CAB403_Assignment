@@ -112,8 +112,9 @@ bool init(int *outSocket, int port)
         // Socket created successfully
 
         // Allow the forcing of specified IP and Port to be used
-        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, true, 1);
-        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, true, 1);
+        int option = true;
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, &option, 1);
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, &option, 1);
 
         // Give socket IPv4 Address
         // a. Create IPv4 "definition"
@@ -497,7 +498,7 @@ void HandleConnection(int socket)
     if(strlen(request) > 0)
     {
         #ifdef DEBUG
-        printf("len: %d\n", strlen(request));
+        printf("len: %d\n", (int)strlen(request));
         #endif
 
         lprintf("Received: %s", request);
@@ -588,7 +589,7 @@ void HelperThreadsFunc(void *data)
 void InitThreads()
 {
 	for (int i = 0; i < THREAD_POOL_SIZE; i++) {
-		pthread_create(&threads[i], NULL, HelperThreadsFunc, NULL);
+		pthread_create(&threads[i], NULL, (void*)HelperThreadsFunc, NULL);
 	}
 }
 
