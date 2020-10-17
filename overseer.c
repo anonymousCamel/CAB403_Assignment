@@ -158,9 +158,10 @@ void _lprintf(char *filename, const char *format, ...)
     va_start(args,format);
     vsnprintf(buffer, 512, format, args);
     va_end(args);   
-
+    
     time_t t = time(NULL);
     struct tm tm = *localtime(&t);
+    
     if(filename == NULL)
     {
         printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
@@ -188,7 +189,7 @@ void _lprintf(char *filename, const char *format, ...)
  * return: The Process ID
  * 
 */
-int ExecuteProcess(const char *executionString, int* outVal, char *outFileName)
+int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName)
 {
     
     // Extract process and argv from execution string
@@ -343,9 +344,16 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName)
         }
         else
         {
+            if(logFileName != NULL)
+                _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
+            else
+                lprintf("%s has been executed with pid %d", process, childPID);
+
             // Parent code
             int status;
+            // Wait for the process to exit
             wait(&status);
+            
             *outVal = status;
 
             // free process and argv in parent
@@ -444,7 +452,7 @@ void HandleFile(char *request)
     else
         lprintf("Attempting to execute %s", request);
     
-    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL);
+    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL, (hasLogFlag) ? logFileName : NULL);
     if(pID != -1)
     {
         if(hasLogFlag)
