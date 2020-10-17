@@ -51,7 +51,7 @@ int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len)
 	  // If there are no elements we return NULL
     if(front != NULL) 
     {
-		    node_t *ptr = front;
+		 node_t *ptr = front;
         
         socket = ptr->socket;
 

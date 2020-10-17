@@ -32,6 +32,7 @@ pthread_cond_t conditional = PTHREAD_COND_INITIALIZER; // Thread condition var
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // Initialise the mutex
 pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
+int jobCount = 0;
 #include "queue.c"
 
 /*
@@ -547,46 +548,61 @@ void HelperThreadsFunc(void *data)
 
         pthread_mutex_lock(&lock);
 
-        pthread_cond_wait(&conditional, &lock);
+        if (jobCount == 0)
+			pthread_cond_wait(&conditional, &lock);
+		
+		while (jobCount > 0)
+		{
+			// Check for termination before starting a new job
+			if(terminateThreads)
+				break; 
+				
+			// Process the job
+			struct sockaddr_in clientaddr = {0};
+			socklen_t clientaddr_len = 0;
 
-        struct sockaddr_in clientaddr = {0};
-        socklen_t clientaddr_len = 0;
+			int clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
 
-        int clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+			printf("CLIENTSOCKET: %d\n", clientSocket);
 
-        printf("CLIENTSOCKET: %d\n", clientSocket);
+			// Wait for signal to work
+			// while(clientSocket == 0)
+			//     printf("WAIT CALLED\n");
+			//     pthread_cond_wait(&conditional, &lock);
+			//     clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
 
-        // Wait for signal to work
-        // while(clientSocket == 0)
-        //     printf("WAIT CALLED\n");
-        //     pthread_cond_wait(&conditional, &lock);
-        //     clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+			// Signal received, try to grab job from queue
+			
+			pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
 
-        // Signal received, try to grab job from queue
-        
-        pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
+			if (clientSocket == NULL) 
+			{
+				printf("Received invalid client socket \n");
+			}
+			else
+			{
+				if(clientaddr_len != 0)
+				{
+					HandleConnection(clientSocket);
 
-		if (clientSocket == NULL) 
-        {
-			printf("Received invalid client socket \n");
-		}
-        else
-        {
-            if(clientaddr_len != 0)
-            {
-                HandleConnection(clientSocket);
+					char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+					lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
-                char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
-
-                close(clientSocket);
-            }
-            else
-            {
-                sprintf(stderr, "Received empty socket data\n");
-            }      
-        }     
-	}
+					close(clientSocket);
+				}
+				else
+				{
+					sprintf(stderr, "Received empty socket data\n");
+				}      
+			}
+			
+			// Exclusive access to job counter
+            pthread_mutex_lock(&lock);
+            jobCount--;
+            pthread_mutex_unlock(&lock);
+            
+		} // End jobCount while loop    
+	} // End terminateThreads while loop
 }
 
 /*
@@ -664,12 +680,14 @@ int main(int argc, char **argv)
                     lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
                                  
                     pthread_mutex_lock(&lock);
+                    
                     // Add job to queue
                     enqueue(clientSocket, clientaddr, clientaddr_len);
+                    jobCount++;
                    
                     // Signal threads
-                    pthread_cond_broadcast(&conditional);
-                    // pthread_cond_signal(&conditional); // Signal new work to do
+                    pthread_cond_signal(&conditional);
+                    
                     pthread_mutex_unlock(&lock);
                     
                     // Remove job from queue
