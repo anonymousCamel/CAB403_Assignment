@@ -42,6 +42,10 @@ char* FormatRequest(RequestType type, char *body, int size)
 }
 
 
+// Function forward declarations
+int validate_ip(char *ip);
+int validate_number(char *str);
+
 int main(int argc, char **argv)
 {
 	int requestSize; // Size of request in bytes
@@ -137,7 +141,7 @@ int main(int argc, char **argv)
 					inet_aton(argv[1], &overseerAddr.sin_addr);
 
 					// Conect the socket to the server/overseer
-					if(connect(mainSocket, &overseerAddr, sizeof(struct sockaddr_in)) == 0)
+					if(connect(mainSocket, (struct sockaddr*)&overseerAddr, sizeof(struct sockaddr_in)) == 0)
 					{
 						// Connected successfully
 						#ifdef DEBUG
