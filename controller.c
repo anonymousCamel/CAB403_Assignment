@@ -47,7 +47,7 @@ int main(int argc, char **argv)
 	int requestSize; // Size of request in bytes
 	char *request; // The actual request to be sent to server/overseer
 
-	if((argc == 4 && !strcmp(argv[3], "--help")) || argc < 3)
+	if((argc >= 3 && !strcmp(argv[1], "--help")) || argc < 3)
 	{
 		bad_usage:
 		printf(USAGE_STRING);
@@ -179,7 +179,7 @@ int main(int argc, char **argv)
 		}
 		else
 		{
-			perror("Provided IP or Port is invalid");
+			fprintf(stderr, "Provided IP or Port is invalid\n");
 		}
 	}
 	return 0;
