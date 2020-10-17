@@ -1,14 +1,16 @@
-all: overseer controller run_overseer
+# Inspired by: https://www.cs.colostate.edu/~cs157/LectureMakefile.pdf
 
-overseer: overseer.c
-	gcc -pthread -o overseer overseer.c -Wall
+CC			= gcc
+CFLAGS		= -Wall
+LDFLAGS		= -pthread
+OBJFILES	= overseer.o queue.o process.o
+TARGET		= overseer
 
-controller: controller.c
-	gcc -o controller controller.c -Wall
-	
-run_overseer: overseer
-	./overseer 12345 &
+
+all: $(TARGET)
+
+$(TARGET): $(OBJFILES)
+	$(CC) $(CFLAGS) -o $(TARGET) $(OBJFILES) $(LDFLAGS)
 
 clean:
-	rm overseer && rm controller
-
+	rm -f $(OBJFILES) $(TARGET) *~
