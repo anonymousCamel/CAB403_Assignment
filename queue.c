@@ -12,52 +12,43 @@ node_t *front;
 node_t *rear;
 
 // Append a new job the back of the queue
-void queue(char *job)  
+void enqueue(char *job)  
 {  
 	// Allocate space for the new element
-	node_t *ptr;
-	ptr = (node_t *) malloc (sizeof(node_t));  
+	node_t *new = (node_t *) malloc (sizeof(node_t));  
 	
 	// Check if successful
-    if(ptr == NULL) {  
-        printf("Failed to allocate space for new node.\n");  
-        fflush(stdout);
+    if(new == NULL) {  
+        perror("Failed to allocate space for new node.\n");
         exit(0); 
     } else {
-		strcpy(ptr->data, job);
-        // If the queue is empty we set the pointers to this job
-        if(front == NULL) {  
-            front = ptr;  
-            rear = ptr;   
-            front->next = NULL;  
-            rear->next = NULL;  
-        // If the queue has elements we append to the rear
-        } else {  
-            rear->next = ptr;  
-            rear = ptr;  
-            rear->next = NULL;  
-        }  
+		strcpy(new->data, job); // Set the data for the new node
+		new->next = NULL;
+		// If no items in queue we add to front
+		if(rear == NULL) {
+			front = new;
+		// If there are still items then add to the rear
+		} else {
+			rear->next = new;
+		}
+		rear = new;
     }
-    
-    // Let threads know there is work to do
-    pthread_cond_signal(&conditional);
 }
 
 // Return a job from the head of the queue and delete it
 char* dequeue()  
 {  
 	char *job;
-	// If there are no elements we do nothing
+	// If there are no elements we return NULL
     if(front == NULL) {
-		printf("Nothing to dequeue.");
-		fflush(stdout);
-        exit(0);
+		return NULL;
     // Otherwise we return the data and delete the node
     } else {  
-		node_t *ptr;
-        ptr = front;
+		node_t *ptr = front;
         asprintf(&job, (char*)ptr->data);
-        front = front->next;  
+        front = front->next;
+        // If there are no more elements set the rear to NULL
+        if (front == NULL) { rear = NULL; }
         free(ptr);
     }
     return job;

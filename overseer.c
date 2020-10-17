@@ -27,10 +27,10 @@
 
 // Include the linked list queue implementation and POSIX threads
 #include <pthread.h>
-#define MAX_HELPER_THREADS 5
+#define THREAD_POOL_SIZE 5
 pthread_cond_t conditional = PTHREAD_COND_INITIALIZER; // Thread condition var
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // Initialise the mutex
-pthread_t threads[MAX_HELPER_THREADS];
+pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
 #include "queue.c"
 
@@ -488,8 +488,11 @@ void HelperThreadsFunc()
 {
 	while (!terminateThreads) {
 		pthread_mutex_lock(&lock); // Only one thread can execute at a time
-		pthread_cond_wait(&conditional, &lock); // Wait for the signal for work
 		char* job = dequeue(); // Retrieve the job string
+		if (job == NULL) {
+			pthread_cond_wait(&conditional, &lock); // Wait for the signal for work
+			job = dequeue(); // Try again
+		}
 		pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
 					
 		// Since this an an unknown request coming in
@@ -526,7 +529,7 @@ void HelperThreadsFunc()
 */
 void InitThreads()
 {
-	for (int i = 0; i < MAX_HELPER_THREADS; i++) {
+	for (int i = 0; i < THREAD_POOL_SIZE; i++) {
 		pthread_create(&(threads[i]), NULL, HelperThreadsFunc, NULL);
 	}
 }
@@ -537,7 +540,7 @@ void InitThreads()
 void CleanupThreads()
 {
 	// Wait for threads to finish before terminating
-    for (int i = 0; i < MAX_HELPER_THREADS; i++) {
+    for (int i = 0; i < THREAD_POOL_SIZE; i++) {
 		pthread_join(threads[i], NULL);
 	}
 	terminateThreads = true;
@@ -604,8 +607,11 @@ int main(int argc, char **argv)
                     if(strlen(request) > 0)
                     {                   
 						lprintf("Received: %s", request);
-						// Add job to queue 
-                        queue(request);
+						// Add job to queue using exclusive access
+						pthread_mutex_lock(&lock);
+                        enqueue(request);
+                        pthread_cond_signal(&conditional); // Signal new work to do
+                        pthread_mutex_unlock(&lock);
 						
                         // Remove job from queue
                         // char *display;
