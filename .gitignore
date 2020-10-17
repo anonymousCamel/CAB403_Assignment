@@ -1,0 +1,10 @@
+*.o
+*
+
+# Ignore everything except:
+
+!*.c
+!*.h
+!Makefile
+!*.sh
+!*.md
