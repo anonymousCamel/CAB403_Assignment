@@ -1,7 +1,7 @@
 # Inspired by: https://www.cs.colostate.edu/~cs157/LectureMakefile.pdf
 
 CC			= gcc
-CFLAGS		= -Wall
+CFLAGS		= -Wall -g
 LDFLAGS		= -pthread
 OBJFILES	= overseer.o queue.o process.o
 TARGET		= overseer
