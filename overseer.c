@@ -489,46 +489,103 @@ int IsNumber(const char * s)
     return *p == '\0';
 }
 
+void HandleConnection(int socket)
+{
+    // Receive the message from client
+    char *request = recv_msg(socket);
+
+    if(strlen(request) > 0)
+    {
+        #ifdef DEBUG
+        printf("len: %d\n", strlen(request));
+        #endif
+
+        lprintf("Received: %s", request);
+
+        // Since this an an unknown request coming in
+        // we should check what sort of content is in it
+        // i.e. what type of request did the controller send?
+        if(!strcmp("mem", request))
+        {
+            // Handle mem request
+            #ifdef DEBUG
+            lprintf("Received MEM request\n");
+            #endif
+        }
+        else if(!strcmp("memkill", request))
+        {
+            // Handle memkill
+            #ifdef DEBUG
+            lprintf("Received MEMKILL request\n");
+            #endif
+        }
+        else
+        {
+            // Handle file
+            #ifdef DEBUG
+            lprintf("Received FILE request\n");
+            #endif
+
+            HandleFile(request);
+        }
+    }  
+    else
+    {
+        lprintf("empty request was provided");
+    }
+
+    // Free the memory allocated for request
+    free(request);
+}
+
 /*
  Function threads will execute
 */
-void HelperThreadsFunc()
+void HelperThreadsFunc(void *data)
 {
 	while (!terminateThreads) {
-		pthread_mutex_lock(&lock); // Only one thread can execute at a time
-		char* job = dequeue(); // Retrieve the job string
-		if (job == NULL) {
-			pthread_cond_wait(&conditional, &lock); // Wait for the signal for work
-			job = dequeue(); // Try again
-		}
-		pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
-					
-		// Since this an an unknown request coming in
-		// we should check what sort of content is in it
-		// i.e. what type of request did the controller send?
-		if(!strcmp("mem", job))
-		{
-			// Handle mem request
-			#ifdef DEBUG
-			lprintf("Received MEM request\n");
-			#endif
-		}
-		else if(!strcmp("memkill", job))
-		{
-			// Handle memkill
-			#ifdef DEBUG
-			lprintf("Received MEMKILL request\n");
-			#endif
-		}
-		else
-		{
-			// Handle file
-			#ifdef DEBUG
-			lprintf("Received FILE request\n");
-			#endif
 
-			HandleFile(job);
+        pthread_mutex_lock(&lock);
+
+        pthread_cond_wait(&conditional, &lock);
+
+        struct sockaddr_in clientaddr = {0};
+        socklen_t clientaddr_len = 0;
+
+        int clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+
+        printf("CLIENTSOCKET: %d\n", clientSocket);
+
+        // Wait for signal to work
+        // while(clientSocket == 0)
+        //     printf("WAIT CALLED\n");
+        //     pthread_cond_wait(&conditional, &lock);
+        //     clientSocket = dequeue(&clientaddr, &clientaddr_len); // Retrieve the job string
+
+        // Signal received, try to grab job from queue
+        
+        pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
+
+		if (clientSocket == NULL) 
+        {
+			printf("Received invalid client socket \n");
 		}
+        else
+        {
+            if(clientaddr_len != 0)
+            {
+                HandleConnection(clientSocket);
+
+                char *ip_addr = inet_ntoa(clientaddr.sin_addr);
+                lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
+
+                close(clientSocket);
+            }
+            else
+            {
+                sprintf(stderr, "Received empty socket data\n");
+            }      
+        }     
 	}
 }
 
@@ -538,7 +595,7 @@ void HelperThreadsFunc()
 void InitThreads()
 {
 	for (int i = 0; i < THREAD_POOL_SIZE; i++) {
-		pthread_create(&(threads[i]), NULL, HelperThreadsFunc, NULL);
+		pthread_create(&threads[i], NULL, HelperThreadsFunc, NULL);
 	}
 }
 
@@ -598,49 +655,28 @@ int main(int argc, char **argv)
             int c = sizeof(struct sockaddr_in);
             while(runServer)
             {
-                clientSocket = accept(serverSocket, (struct sockaddr*)&clientaddr, (socklen_t *)&c);				
+                clientSocket = accept(serverSocket, (struct sockaddr*)&clientaddr, (socklen_t *)&c);	
+
                 if (clientSocket != -1) 
                 {
                     // Log connection to console
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
                     lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
-
-                    // Receive the message from client
-                    char *request = recv_msg(clientSocket);
-
-                    #ifdef DEBUG
-                    printf("len: %d\n", strlen(request));
-                    #endif
-
-                    if(strlen(request) > 0)
-                    {                   
-						lprintf("Received: %s", request);
-						// Add job to queue using exclusive access
-						pthread_mutex_lock(&lock);
-                        enqueue(request);
-                        pthread_cond_signal(&conditional); // Signal new work to do
-                        pthread_mutex_unlock(&lock);
-						
-                        // Remove job from queue
-                        // char *display;
-                        // asprintf(&display, dequeue());
-                        // lprintf("%s was dequeued", display);
-                        // free(display);
-                    }       
-                    else
-                    {
-                        lprintf("empty request was provided");
-                    }
-                    
-                    // Wait for threads to complete before we terminate
-					CleanupThreads();
-
-                    lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
-                    close(clientSocket);
                                  
-                    // Free the memory allocated for request
-                    free(request);
-
+                    pthread_mutex_lock(&lock);
+                    // Add job to queue
+                    enqueue(clientSocket, clientaddr, clientaddr_len);
+                   
+                    // Signal threads
+                    pthread_cond_broadcast(&conditional);
+                    // pthread_cond_signal(&conditional); // Signal new work to do
+                    pthread_mutex_unlock(&lock);
+                    
+                    // Remove job from queue
+                    // char *display;
+                    // asprintf(&display, dequeue());
+                    // lprintf("%s was dequeued", display);
+                    // free(display);
                 }
                 else
                 {
@@ -649,6 +685,8 @@ int main(int argc, char **argv)
                 }
             } // End of runserver while loop
             // Close the socket and tidy up
+            // Wait for threads to complete before we terminate
+            CleanupThreads();
             close(serverSocket);
         }
         else
