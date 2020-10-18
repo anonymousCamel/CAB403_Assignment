@@ -10,13 +10,12 @@ struct node {
     node_t *next;  
     int socket;
     struct sockaddr_in clientaddr;
-    socklen_t clientaddr_len;
 };
 
 node_t *front;
 node_t *rear;
 
-void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len);
-int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len);
+void enqueue(int socket, struct sockaddr_in clientaddr);
+int dequeue(struct sockaddr_in *clientaddr);
 
 #endif

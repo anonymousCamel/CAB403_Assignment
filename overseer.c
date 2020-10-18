@@ -19,8 +19,9 @@
 
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
-#define MAX_WAITING_CONNECTIONS 10
 
+
+#define MAX_WAITING_CONNECTIONS 10
 
 #define DEBUG
 
@@ -35,6 +36,10 @@ bool terminateThreads = false;
 #include "queue.h"
 
 #include "process.h"
+
+pthread_t terminationThread;
+
+#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
 
 /*
  Function to process a received message
@@ -305,9 +310,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
     if(childPID != -1)
     {
 
-        // Add child to process list
-        // process_list_add(process_create(childPID));
-
         // Execute the process on the child process
         if(childPID == 0)
         {
@@ -350,6 +352,11 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         }
         else
         {
+            
+            // Add child to process list
+            // process_list_add(process_create(childPID, MAX_TTL));
+
+
             // if(logFileName != NULL)
             //     _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
             // else
@@ -358,8 +365,38 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             // Parent code
             int status;
             // Wait for the process to exit
-            wait(&status);
 
+            bool childActive;
+            bool attemptedToKill = false;
+            int secsPast = 0;
+            do
+            {
+                childActive = !waitpid(childPID, &status, WNOHANG);
+
+                // Check if TTL has elapsed
+                if(secsPast >= MAX_TTL && !attemptedToKill)
+                {                    
+                   
+                    lprintf("sent SIGTERM to %d", childPID);
+
+                    kill(childPID, SIGTERM);
+                    attemptedToKill = true;
+                    secsPast = 0;
+                }
+                else if(secsPast >= 5 && attemptedToKill)
+                {
+                    lprintf("sent SIGKILL to %d", childPID);
+                    kill(childPID, SIGKILL);
+                    break;
+                }
+
+                sleep(1);
+                secsPast++;
+            } 
+            while (childActive);
+            
+
+            // Remove the process from the process list
             // process_list_remove(childPID);
             
             *outVal = status;
@@ -559,18 +596,19 @@ void HelperThreadsFunc(void *data)
         struct sockaddr_in clientaddr = {0};
 
         // If there are no jobs, just wait
-        while((clientSocket = dequeue(&clientaddr)) == 0)
+        while((clientSocket = dequeue(&clientaddr)) == 0 && !terminateThreads)
             pthread_cond_wait(&conditional, &lock);
+
 
         // Process the job
               
         pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
 
-        if (clientSocket == 0) 
+        if (clientSocket == 0 && !terminateThreads) 
         {
             printf("Received invalid client socket \n");
         }
-        else
+        else if(!terminateThreads)
         {
            
             HandleConnection(clientSocket);
@@ -598,12 +636,93 @@ void InitThreads()
 */
 void CleanupThreads()
 {
-	// Wait for threads to finish before terminating
+	terminateThreads = true;
+
+    // Wake all threads up
+    pthread_cond_broadcast(&conditional);
+
+    // Wait for threads to finish before terminating
     for (int i = 0; i < THREAD_POOL_SIZE; i++) {
 		pthread_join(threads[i], NULL);
 	}
-	terminateThreads = true;
+    // pthread_join(terminationThread, NULL);
+
 	pthread_mutex_destroy(&lock);
+}
+
+#include <sys/time.h>
+void TerminationThreadFunction()
+{
+
+    while(!terminateThreads)
+    {
+
+        pthread_mutex_lock(&processListLock);
+        // Check if any process has expired
+        processNode *tempNode = processHead;
+        pthread_mutex_unlock(&processListLock);
+
+
+        // lprintf("BEFORE-THREAD");
+        struct timeval t1, t2;
+        double elapsedTime;
+
+        while(tempNode != NULL)
+        {
+
+            // start timer
+            gettimeofday(&t1, NULL);
+
+            if(process_expired(tempNode->process))
+            {
+                pid_t pid = tempNode->process->processID;
+
+                if(!tempNode->process->attemptedToKill)
+                    lprintf("sent SIGTERM to %d", pid);
+                else
+                    lprintf("sent SIGKILL to %d", pid);
+
+                process_terminate(tempNode->process);
+               
+            }
+            else 
+            {
+                // printf("ELSE CALLED\n");
+            }
+            tempNode = tempNode->next;
+
+            // stop timer
+            gettimeofday(&t2, NULL);
+
+            // compute and print the elapsed time in millisec
+            elapsedTime = (t2.tv_sec - t1.tv_sec) * 1000.0;      // sec to ms
+            elapsedTime += (t2.tv_usec - t1.tv_usec) / 1000.0;   // us to ms
+            // printf("%f ms.\n", elapsedTime);
+        }
+
+        // lprintf("AFTER-THREAD");
+
+
+        sleep(1);
+    }
+}
+
+bool runServer = true;
+int serverSocket; // The ID of the Socket
+
+void handle_sigint(int sigint)
+{
+    // Clean up
+    runServer = false;
+    if(serverSocket != -1)
+        shutdown(serverSocket, SHUT_RDWR);
+
+    CleanupThreads();
+
+    // kill all children
+    kill(0, SIGKILL);
+
+    exit(0);
 }
 
 /*
@@ -628,10 +747,11 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	
+    // Handle SIGINT
+    signal(SIGINT, handle_sigint); 
+
 	// Create the threads
 	InitThreads();
-	
-	int serverSocket; // The ID of the Socket
 
     // Set up the Socket
     if(init(&serverSocket, port))
@@ -640,6 +760,9 @@ int main(int argc, char **argv)
         // Init process list
         // process_list_init();
 
+        // Create termination thread
+        // pthread_create(&terminationThread, NULL, TerminationThreadFunction, NULL);
+
         // Everything went well and we have a socket that has an IP and port assigned to it
         // Time to listen to the socket and accept any incoming connections
         
@@ -647,7 +770,6 @@ int main(int argc, char **argv)
         {
             struct sockaddr_in clientaddr = {0};
             
-            bool runServer = true;
             int clientSocket; // The socket ID of the last client communicated with
             int c = sizeof(clientaddr);
             while(runServer)

@@ -6,7 +6,7 @@
 #include "queue.h"
 
 // Append a new job the back of the queue
-void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len)  
+void enqueue(int socket, struct sockaddr_in clientaddr)  
 {  
 	// Allocate space for the new element
 	node_t *new = (node_t *) malloc (sizeof(node_t));  
@@ -22,8 +22,7 @@ void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len
 		
     new->socket = socket;
     new->clientaddr = clientaddr;
-    new->clientaddr_len = clientaddr_len;
-    
+        
     new->next = NULL;
 		// If no items in queue we add to front
 		if(rear == NULL) {
@@ -37,7 +36,7 @@ void enqueue(int socket, struct sockaddr_in clientaddr, socklen_t clientaddr_len
 }
 
 // Return a job from the head of the queue and delete it
-int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len)
+int dequeue(struct sockaddr_in *clientaddr)
 {  
 	  int socket = 0;
 	  // If there are no elements we return NULL
@@ -48,11 +47,6 @@ int dequeue(struct sockaddr_in *clientaddr, socklen_t *clientaddr_len)
         socket = ptr->socket;
 
         *clientaddr = ptr->clientaddr;
-
-        // memcpy(clientaddr, &ptr->clientaddr, sizeof(struct sockaddr_in));
-
-        // clientaddr = ptr->clientaddr;
-        *clientaddr_len = ptr->clientaddr_len;
 
         // asprintf(&job, (char*)ptr->data);
         front = front->next;

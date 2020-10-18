@@ -2,7 +2,7 @@
 
 CC			= gcc
 CFLAGS		= -Wall -g
-LDFLAGS		= -pthread
+LDFLAGS		= -pthread -lm
 OBJFILES	= overseer.o queue.o process.o
 TARGET		= overseer
 
