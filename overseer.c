@@ -76,20 +76,14 @@ char *recv_msg(int fd)
                 }
 
                 strcat(buffer, tempBuffer);
-                
+
                 totalBytes += received;
 
                 // Empty temp buffer for next round
                 tempBuffer = memset(tempBuffer, 0, maxAlloc);
             }
-
-            if(received == -1)
-            {
-                perror("RECV");
-            }
+            free(tempBuffer);
         }
-
-        free(tempBuffer);
     }
     else
     {
