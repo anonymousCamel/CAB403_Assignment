@@ -46,58 +46,58 @@ pthread_t terminationThread;
 */
 char *recv_msg(int fd)
 {
+    const int maxAlloc = 1000;
 
-    // THIS IMPLEMENTATION NEEDS TO BE TESTED
-    // FOR DATA LENGTH GREATER THAN 1 KB!
+    char *buffer = calloc(sizeof(char), maxAlloc);
 
-    char *buffer = malloc(1000);
-    int received = 0;
-    int totalBytes = 0;
-
-    char tempBuffer[1000] = {'\0'};
-
-    while((received = recv(fd, &tempBuffer, sizeof(tempBuffer) - 2, 0)) > 0)
+    if(buffer != NULL)
     {
-        totalBytes += received;
+        int received = 0;
+        int totalBytes = 0;
 
-        tempBuffer[totalBytes + 1] = '\0';
+        char *tempBuffer = calloc(sizeof(char), maxAlloc);
 
-        // If the incoming request is larger than our buffer
-        // resize the buffer to accomidate the larger request
-        if(totalBytes > sizeof(tempBuffer) - 2)
+        if(tempBuffer != NULL)
         {
-            buffer = realloc(buffer, totalBytes + received + 1);
-
-            if(buffer == NULL)
+            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_WAITALL)) > 0)
             {
-                perror("Could not allocate enough memory for message");
+                // If the incoming request is larger than our buffer
+                // resize the buffer to accomidate the larger request
+                if(received < totalBytes + received)
+                {
+                    buffer = realloc(buffer, totalBytes + received + 1);
+
+                    if(buffer == NULL)
+                    {
+                        perror("Could not allocate enough memory for message");
+                        free(tempBuffer);
+                        return NULL;
+                    }
+                }
+
+                strcat(buffer, tempBuffer);
                 
-                return NULL;
+                totalBytes += received;
+
+                // Empty temp buffer for next round
+                tempBuffer = memset(tempBuffer, 0, maxAlloc);
+            }
+
+            if(received == -1)
+            {
+                perror("RECV");
             }
         }
-        strcat(buffer, tempBuffer);
+
+        free(tempBuffer);
+    }
+    else
+    {
+        perror("Unable to allocate memory to receive message");
+        return "";
     }
 
-
     return buffer;
-    
-
-    // char *msg;
-    // uint32_t netLen;
-    // int recvLen = recv(fd, &netLen, sizeof(netLen), 0);
-    // if (recvLen != sizeof(netLen)) {
-    //     // fprintf(stderr, "recv got invalid length value (got %d)\n", recvLen);
-    //     // exit(1);
-    // }
-    // int len = ntohl(netLen);
-    // msg = malloc(len + 1);
-    // if (recv(fd, msg, len, 0) != len) {
-    //     // fprintf(stderr, "recv got invalid length msg\n");
-    //     // exit(1);
-    // }
-    // msg[len] = '\0';
-
-    // return msg;
 }
 
 
