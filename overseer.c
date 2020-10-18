@@ -35,10 +35,9 @@ pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
 #include "queue.h"
 
+// Include the processes implementation
 #include "process.h"
-
 pthread_t terminationThread;
-
 #define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
 
 /*
@@ -191,6 +190,74 @@ void _lprintf(char *filename, const char *format, ...)
     }
 }
 
+//
+// Following to be moved into include files
+//
+typedef struct process_list process_t;
+struct process_list {     
+    process_t *next;  
+    int pid;
+    char current_time[20]; // YYYY-mm-dd HH:mm:ss
+    char bytes_of_mem[];
+};
+
+process_t *start;
+process_t *end;
+
+/*
+ Use proc to retrieve the memory usage for a given process ID
+*/
+char* FetchMemoryUsage(int pid)
+{
+	char filename[1000];
+    sprintf(filename, "/proc/%d/maps", pid);
+    FILE *f = fopen(filename, "r");
+    while (fgets(filename, 512, f)) {
+		unsigned long long from, to;
+		int error = sscanf(f, "%llu-%llu", &from, &to);
+		printf("PID = %d ADDRESS IS = FROM:%llu TO:%llu\nBYTES = %f\n", pid, from, to, floor((from-to)/(float)8));
+		if(error != 10) break;
+	}
+    fclose(f);
+    return "zz";
+} 
+
+/*
+ Updates the global linked list keeping track of processes, current time and memory in bytes
+*/
+void UpdateProcessList(int childPID)
+{
+	pthread_mutex_lock(&lock);
+	
+    process_t *new = (process_t *) malloc (sizeof(process_t));
+    
+    // Add data to the entry
+    if(new == NULL) {  
+        perror("Failed to allocate space for new process in UpdateProcessList()\n");
+        exit(0); 
+    } else {
+		new->pid = childPID;
+		
+		// Get the current time
+		time_t t = time(NULL);
+		struct tm tm = *localtime(&t);
+		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+		
+		strcpy(new->bytes_of_mem, FetchMemoryUsage(childPID));
+		
+		new->next = NULL;
+		
+		// If no items in queue we add to front
+		if(rear == NULL) {
+			front = new;
+		// If there are still items then add to the rear
+		} else {
+			rear->next = new;
+		}
+		rear = new;
+    }
+	pthread_mutex_unlock(&lock);
+}
 /****
  * Executes a process
  * return: The Process ID
@@ -354,8 +421,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         {
             
             // Add child to process list
-            // process_list_add(process_create(childPID, MAX_TTL));
-
+			// process_list_add(process_create(childPID, MAX_TTL));
 
             // if(logFileName != NULL)
             //     _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
@@ -390,10 +456,13 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     break;
                 }
 
+				// Update the running processes list every second
+				UpdateProcessList(childPID);
                 sleep(1);
                 secsPast++;
             } 
             while (childActive);
+            
             
 
             // Remove the process from the process list

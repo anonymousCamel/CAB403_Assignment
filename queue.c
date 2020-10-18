@@ -15,7 +15,7 @@ void enqueue(int socket, struct sockaddr_in clientaddr)
 
 	// Check if successful
     if(new == NULL) {  
-        perror("Failed to allocate space for new node.\n");
+        perror("Failed to allocate space for new node in enqueue()\n");
         exit(0); 
     } else {
 		// strcpy(new->data, job); // Set the data for the new node

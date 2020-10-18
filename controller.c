@@ -68,6 +68,8 @@ int main(int argc, char **argv)
 
 
 		// Check if provided IP and Port are valid
+		if(!strcmp(argv[1], "localhost")) strcpy(argv[1], "127.0.0.1");
+		
 		if(validate_ip(argv[1]) && port > 0 && port < 65535)
 		{
 			if(argv[3] != NULL && strlen(argv[3]) > 0)
