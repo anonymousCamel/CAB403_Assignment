@@ -93,7 +93,6 @@ char *recv_msg(int fd)
     return buffer;
 }
 
-
 /****
  * Creates a Socket then attempts to bind an IPv4 Address to it
  * 
@@ -109,27 +108,22 @@ bool init(int *outSocket, int port)
     if(*outSocket != -1)
     {
         // Socket created successfully
-
         // Allow the forcing of specified IP and Port to be used
         int option = true;
         setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, &option, 1);
         setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, &option, 1);
-
         // Give socket IPv4 Address
         // a. Create IPv4 "definition"
         struct sockaddr_in addr = {0};
-
         addr.sin_addr.s_addr = htonl(INADDR_ANY);
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
-
         // b. Assign to Socket by "binding"
         if (bind(*outSocket, (struct sockaddr *)&addr, sizeof(addr)) != -1) 
         {
             return true;
         }
         else perror("Could not bind IP to Socket: ");
-
     }
     else
     {
@@ -138,8 +132,6 @@ bool init(int *outSocket, int port)
     }
     return false;
 }
-
-
 // This is a bit of a hack, but essentially
 // _lprintf had a previous implementation
 // that did not allow to output to a specific file
@@ -148,13 +140,11 @@ bool init(int *outSocket, int port)
 // that allows the previous call to _lprintf to work just fine
 // but now it also accepts a file name at the beginning.
 #define lprintf(...) _lprintf(NULL, __VA_ARGS__)
-
 // Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
 void _lprintf(char *filename, const char *format, ...)
 {
     char buffer[512] = "";  
     va_list args;
-
     va_start(args,format);
     vsnprintf(buffer, 512, format, args);
     va_end(args);   
@@ -184,6 +174,7 @@ void _lprintf(char *filename, const char *format, ...)
     }
 }
 
+
 //
 // Following to be moved into include files
 //
@@ -192,7 +183,7 @@ struct process_list {
     process_t *next;  
     int pid;
     char current_time[20]; // YYYY-mm-dd HH:mm:ss
-    char bytes_of_mem[];
+    int bytes_of_mem;
 };
 
 process_t *start;
@@ -201,57 +192,87 @@ process_t *end;
 /*
  Use proc to retrieve the memory usage for a given process ID
 */
-char* FetchMemoryUsage(int pid)
-{
-	char filename[1000];
-    sprintf(filename, "/proc/%d/maps", pid);
-    FILE *f = fopen(filename, "r");
-    while (fgets(filename, 512, f)) {
-		unsigned long long from, to;
-		int error = sscanf(f, "%llu-%llu", &from, &to);
-		printf("PID = %d ADDRESS IS = FROM:%llu TO:%llu\nBYTES = %f\n", pid, from, to, floor((from-to)/(float)8));
-		if(error != 10) break;
-	}
-    fclose(f);
-    return "zz";
-} 
-
-/*
- Updates the global linked list keeping track of processes, current time and memory in bytes
-*/
-void UpdateProcessList(int childPID)
-{
-	pthread_mutex_lock(&lock);
-	
+process_t* FetchInfo(int pid)
+{   
+    // Add data to the entry
     process_t *new = (process_t *) malloc (sizeof(process_t));
     
-    // Add data to the entry
     if(new == NULL) {  
-        perror("Failed to allocate space for new process in UpdateProcessList()\n");
+        perror("Failed to allocate space for new process in FetchInfo()\n");
         exit(0); 
     } else {
-		new->pid = childPID;
+		new->pid = pid;
 		
 		// Get the current time
 		time_t t = time(NULL);
 		struct tm tm = *localtime(&t);
 		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 		
-		strcpy(new->bytes_of_mem, FetchMemoryUsage(childPID));
+		// Fetch the memory usage for this pid
+		char filename[32];
+		sprintf(filename, "/proc/%d/maps", pid);
+		FILE *f = fopen(filename, "r");
+		
+		char *line = NULL;
+		size_t len = 0;
+		size_t read;
+		
+		while (read = getline(&line, &len, f) != -1)
+		{
+			uint64_t from, to;
+			char *permissions;
+			uint16_t offset, devMajor, devMinor, inode;
+			int val = sscanf(line, "%x-%x %s %x %d:%d %d", &from, &to, permissions, &offset, &devMajor, &devMinor, &inode);
+			printf("%x-%x %s %x %d:%d %d\n\n", &from, &to, permissions, &offset, &devMajor, &devMinor, &inode);
+			/*
+			{
+				if (inode == 0) {
+				* 
+					printf("inode == 0 line: %x-%x\n", from, to);
+				}
+			}*/
+		}
+		
+		//int bytes = (int)floor(difference/(float)8);
+		//printf("PID = %d ADDRESS IS = FROM:%x TO:%x\nBYTES = %d\n", pid, from, to, bytes);
+		new->bytes_of_mem = 1;
+		fclose(f);
 		
 		new->next = NULL;
-		
-		// If no items in queue we add to front
-		if(rear == NULL) {
-			front = new;
-		// If there are still items then add to the rear
-		} else {
-			rear->next = new;
-		}
-		rear = new;
-    }
-	pthread_mutex_unlock(&lock);
+	}
+    return new;
 }
+
+void AppendToProcessList(process_t *new)
+{
+	// If no items in linked list we add to front
+	if(rear == NULL) {
+		start = new;
+	// If there are items then add to the rear
+	} else {
+		end->next = new;
+	}
+	end = new;
+	printf("ADDED TO LIST: %d <%s> %d\n", new->pid, new->current_time, new->bytes_of_mem);
+}
+
+/*
+ Function to delete the linked list when terminating
+*/
+void CleanupProcessList()
+{
+	process_t *ptr = start;
+	process_t *temp;
+	while(ptr != NULL)
+	{
+		temp=ptr->next;
+		free(ptr);
+		ptr = temp;
+	}
+}
+
+// END OF TO INCLUDE IN HEADER FILE ////
+
 /****
  * Executes a process
  * return: The Process ID
@@ -273,40 +294,29 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         if(executionString[lenOfTarget] == ' ')
             break;
     }
-
     int len = strlen(executionString); // Length of the entire execution string
-
     char *process = calloc(lenOfTarget + 1, sizeof(char)); // the name of the file to be executed, +1 for null terminator
-
     strncpy(process, executionString, lenOfTarget);
     process[lenOfTarget + 1] = '\0';
-
     char **argv = NULL; // The arguments that were passed
-
     int numArgs = 0;
-
     // Make sure that there are arguments passed as well
     // if len - lenOfTarget == 0 then it means that no arguments
     // were passed
     if(len - lenOfTarget > 0)
     {
-
         // Start constructing argv
-
         // Allocate space for the first pointer/argument
         argv = calloc(1, sizeof(char*));
-
         // Loop through the execution string starting just after the target process
         int beginIndex = lenOfTarget + 1;
         int endIndex = 0;
-
         for(int i = beginIndex; i < len; i++)
         {
             // If we hit a white space or the end of the string
             if(executionString[i] == ' ' || i + 1 - len == 0)
             {
                 numArgs++;
-
                 // If we're at the very last character
                 if(i + 1 - len == 0)
                 {
@@ -315,41 +325,31 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     endIndex = i;
                 }
                 else endIndex = i - 1;
-
                 int strLen = (endIndex - beginIndex) + 2;
-
                 // If we're not at the first argument
                 if(beginIndex != lenOfTarget + 1)
                 {
                     // Resize argv to accomidate the new argument
                     argv = realloc(argv, numArgs * sizeof(char*));
-
                     // Allocate space for the argument
                     argv[numArgs - 1] = calloc(strLen, sizeof(char));
-
                     // Place the argument into the newly allocated space
                     strncpy(argv[numArgs - 1], executionString + beginIndex, strLen);    
-
                     // argv[numArgs - 1][strLen - 1] = '\0';              
                 }
                 else
                 {
                     // If we're at the very first argument, we can just make argv point to it
                     // as there is space already allocated
-
                     argv[0] = calloc(strLen, sizeof(char));
-
                     // Place string into new space
                     strncpy(argv[0], executionString + lenOfTarget + 1, strLen - 1);
-
                     // argv[0][strLen - 1] = '\0';
                 }
-
                 // If we're at the very last character
                 if(i + 1 - len == 0)
                 {
                     beginIndex = endIndex;   
-
                     // Set the very last index to NULL for execv
                     argv = realloc(argv, 1 + numArgs * sizeof(char*));
                     argv[numArgs] = NULL;
@@ -358,7 +358,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             }
         }
     }
-
     for(int i = 0; i < numArgs; i++)
     {
         lprintf("ARG[%d]: %s\n", i, argv[i]);
@@ -367,10 +366,9 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
     // Create a new child process that will be "swapped" with
     // the target process
     pid_t childPID = fork();
-
+	
     if(childPID != -1)
     {
-
         // Execute the process on the child process
         if(childPID == 0)
         {
@@ -384,7 +382,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     // Redirect stderror and stdout to file
                     dup2(file, STDERR_FILENO);
                     dup2(file, STDOUT_FILENO);
-
                     close(file);
                 }
                 else
@@ -395,9 +392,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 }
                 
             }
-
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
-
             printf("PROCESS: %s\n", process);
             if(execv(process, argv) == -1)
             {        
@@ -415,30 +410,26 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         {
             
             // Add child to process list
-			// process_list_add(process_create(childPID, MAX_TTL));
-
+            // process_list_add(process_create(childPID, MAX_TTL));
             // if(logFileName != NULL)
             //     _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
             // else
             //     lprintf("%s has been executed with pid %d", process, childPID);
-
+			
             // Parent code
             int status;
             // Wait for the process to exit
-
             bool childActive;
             bool attemptedToKill = false;
             int secsPast = 0;
             do
             {
                 childActive = !waitpid(childPID, &status, WNOHANG);
-
                 // Check if TTL has elapsed
                 if(secsPast >= MAX_TTL && !attemptedToKill)
                 {                    
                    
                     lprintf("sent SIGTERM to %d", childPID);
-
                     kill(childPID, SIGTERM);
                     attemptedToKill = true;
                     secsPast = 0;
@@ -449,18 +440,16 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     kill(childPID, SIGKILL);
                     break;
                 }
-
-				// Update the running processes list every second
-				UpdateProcessList(childPID);
+                
+                // Track this new process
+                //pthread_mutex_lock(&lock);
+				AppendToProcessList(FetchInfo(childPID));
+				//pthread_mutex_unlock(&lock);
+			
                 sleep(1);
                 secsPast++;
             } 
             while (childActive);
-            
-            
-
-            // Remove the process from the process list
-            // process_list_remove(childPID);
             
             *outVal = status;
 
@@ -664,7 +653,6 @@ void HelperThreadsFunc(void *data)
 
 
         // Process the job
-              
         pthread_mutex_unlock(&lock); // Once request retrieved we can unlock
 
         if (clientSocket == 0 && !terminateThreads) 
@@ -813,7 +801,7 @@ int main(int argc, char **argv)
     // Handle SIGINT
     signal(SIGINT, handle_sigint); 
 
-	// Create the threads
+	// Create the thread pool
 	InitThreads();
 
     // Set up the Socket
@@ -867,9 +855,9 @@ int main(int argc, char **argv)
                     perror("Could not accept incoming connection");
                 }
             } // End of runserver while loop
-            // Close the socket and tidy up
-            // Wait for threads to complete before we terminate
-            CleanupThreads();
+            // Tidy up
+            CleanupThreads(); // Wait for threads to complete before we terminate
+            CleanupProcessList(); // Delete the process linked list
             // process_list_cleanup();
             close(serverSocket);
         }
