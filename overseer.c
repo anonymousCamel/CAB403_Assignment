@@ -20,6 +20,7 @@
 #include <time.h> // Used to print the date and time
 #include <arpa/inet.h>  // Used to extract client IP address
 
+#include <sys/file.h>
 
 #define MAX_WAITING_CONNECTIONS 10
 
@@ -181,7 +182,7 @@ void _lprintf(char *filename, const char *format, ...)
 typedef struct process_list process_t;
 struct process_list {     
     process_t *next;  
-    int pid;
+    pid_t pid;
     char current_time[20]; // YYYY-mm-dd HH:mm:ss
     int bytes_of_mem;
 };
@@ -192,10 +193,10 @@ process_t *end;
 /*
  Use proc to retrieve the memory usage for a given process ID
 */
-process_t* FetchInfo(int pid)
+process_t* FetchInfo(pid_t pid)
 {   
     // Add data to the entry
-    process_t *new = (process_t *) malloc (sizeof(process_t));
+    process_t *new = (process_t *) calloc (1, sizeof(process_t));
     
     if(new == NULL) {  
         perror("Failed to allocate space for new process in FetchInfo()\n");
@@ -210,35 +211,54 @@ process_t* FetchInfo(int pid)
 		
 		// Fetch the memory usage for this pid
 		char filename[32];
+        printf("PID: %d\n", pid);
 		sprintf(filename, "/proc/%d/maps", pid);
+
 		FILE *f = fopen(filename, "r");
 		
-		char *line = NULL;
-		size_t len = 0;
-		size_t read;
-		
-		while (read = getline(&line, &len, f) != -1)
-		{
-			uint64_t from, to;
-			char *permissions;
-			uint16_t offset, devMajor, devMinor, inode;
-			int val = sscanf(line, "%x-%x %s %x %d:%d %d", &from, &to, permissions, &offset, &devMajor, &devMinor, &inode);
-			printf("%x-%x %s %x %d:%d %d\n\n", &from, &to, permissions, &offset, &devMajor, &devMinor, &inode);
-			/*
-			{
-				if (inode == 0) {
-				* 
-					printf("inode == 0 line: %x-%x\n", from, to);
-				}
-			}*/
-		}
-		
-		//int bytes = (int)floor(difference/(float)8);
-		//printf("PID = %d ADDRESS IS = FROM:%x TO:%x\nBYTES = %d\n", pid, from, to, bytes);
-		new->bytes_of_mem = 1;
-		fclose(f);
-		
-		new->next = NULL;
+        char *line = NULL;
+        size_t len = 0;
+        ssize_t read;
+        
+        int num = 0;
+        
+        while ((read = getline(&line, &len, f)) != -1)
+        {
+            // uint64_t from, to;
+            // char permissions[5]; // "----\0" <--- 5 chars
+            // int offset, devMajor, devMinor, inode;
+
+            long long unsigned int min = 0, max = 0, offset = 0;
+            int dev_major = 0, dev_minor = 0;
+            long long unsigned int inode = 0;
+            char perms[32];
+
+            int val = sscanf(line,"%Lx-%Lx %31s %Lx %x:%x %Lu", &min, &max, perms, &offset, &dev_major, &dev_minor, &inode);
+
+            // static  int count = 0;
+            // count++;
+            // printf("[%d]: %s\n", count, line);
+
+            // int val = sscanf(line, "%lx-%lx %4s %x %2d:%2d %d", &min, &max, perms, &offset, &hr, &mins, &inode);
+
+            if(val == 7)
+            {   
+                if (inode == 0)
+                {
+                    // printf("LINE: %s\n", line);
+                    // printf("max-min = %ld\n", max-min);
+                    // printf("%Lx-%Lx %31s %Lx %x:%x %Lu\n", min, max, perms, offset, dev_major, dev_minor, inode);
+
+                    new->bytes_of_mem += max - min;
+                    num++;
+                }
+            }
+        }
+        printf("NUM INODES: %d\n", num);
+        free(line);
+            
+        fclose(f);            
+        new->next = NULL;
 	}
     return new;
 }
@@ -253,7 +273,7 @@ void AppendToProcessList(process_t *new)
 		end->next = new;
 	}
 	end = new;
-	printf("ADDED TO LIST: %d <%s> %d\n", new->pid, new->current_time, new->bytes_of_mem);
+	printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
 }
 
 /*
@@ -421,6 +441,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             // Wait for the process to exit
             bool childActive;
             bool attemptedToKill = false;
+            bool addedToList = false;
             int secsPast = 0;
             do
             {
@@ -443,7 +464,11 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 
                 // Track this new process
                 //pthread_mutex_lock(&lock);
-				AppendToProcessList(FetchInfo(childPID));
+                if(!addedToList)
+                {
+                    AppendToProcessList(FetchInfo(childPID));
+                    addedToList = true;
+                }
 				//pthread_mutex_unlock(&lock);
 			
                 sleep(1);
