@@ -220,8 +220,6 @@ process_t* FetchInfo(pid_t pid)
         size_t len = 0;
         ssize_t read;
         
-        int num = 0;
-        
         FILE *file = fopen(filename, "r");
 
         if(file != NULL)
@@ -250,7 +248,6 @@ process_t* FetchInfo(pid_t pid)
                         // printf("%Lx-%Lx %31s %Lx %x:%x %Lu\n", min, max, perms, offset, dev_major, dev_minor, inode);
 
                         new->bytes_of_mem += max - min;
-                        num++;
                     }
                 }
             }
@@ -260,20 +257,29 @@ process_t* FetchInfo(pid_t pid)
         }
         new->next = NULL;         
 	}
-    return new;
+	// We don't want to include process with 0 memory usage (after a SIGTERM)
+	if(new->bytes_of_mem == 0) {
+		return NULL;
+	} else {
+		return new;
+	}
 }
 
 void AppendToProcessList(process_t *new)
 {
-	// If no items in linked list we add to front
-	if(rear == NULL) {
-		start = new;
-	// If there are items then add to the rear
-	} else {
-		end->next = new;
+	if (new != NULL) {
+		pthread_mutex_lock(&lock);
+		// If no items in linked list we add to front
+		if(rear == NULL) {
+			start = new;
+		// If there are items then add to the rear
+		} else {
+			end->next = new;
+		}
+		end = new;
+		printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
+		pthread_mutex_unlock(&lock);
 	}
-	end = new;
-	printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
 }
 
 /*
@@ -441,7 +447,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             // Wait for the process to exit
             bool childActive;
             bool attemptedToKill = false;
-            bool addedToList = false;
+            //bool addedToList = false;
             int secsPast = 0;
 
             do
@@ -462,19 +468,12 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     kill(childPID, SIGKILL);
                     break;
                 }
-                
-				//pthread_mutex_unlock(&lock);
 			
                 sleep(1);
                 secsPast++;
 
-                  // Track this new process
-                //pthread_mutex_lock(&lock);
-                if(!addedToList)
-                {
-                    AppendToProcessList(FetchInfo(childPID));
-                    addedToList = true;
-                }
+                // Track this new process
+				AppendToProcessList(FetchInfo(childPID));
 
             } 
             while (childActive);
@@ -630,21 +629,25 @@ void HandleConnection(int socket)
         // Since this an an unknown request coming in
         // we should check what sort of content is in it
         // i.e. what type of request did the controller send?
-        if(!strcmp("mem", request))
+        char *type;
+        sprintf(type, "%.3s", request);
+        if(!strcmp("mem", type))
         {
-            // Handle mem request
-            #ifdef DEBUG
-            lprintf("Received MEM request\n");
-            #endif
+			// Request begins with "mem" but check if "memkill"
+			sprintf(type, "%.7s", request);
+			if(!strcmp("memkill", type))
+			{
+				// Handle memkill
+				#ifdef DEBUG
+				lprintf("Received MEMKILL request\n");
+				#endif
+			} else { // Otherwise it must be a "mem" request
+				#ifdef DEBUG
+				lprintf("Received MEM request\n");
+				#endif
+			}
         }
-        else if(!strcmp("memkill", request))
-        {
-            // Handle memkill
-            #ifdef DEBUG
-            lprintf("Received MEMKILL request\n");
-            #endif
-        }
-        else
+        else // Request does not begin with "mem"
         {
             // Handle file
             #ifdef DEBUG

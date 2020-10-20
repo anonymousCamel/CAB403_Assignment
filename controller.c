@@ -78,12 +78,28 @@ int main(int argc, char **argv)
 				if(!strcmp(argv[3], "mem"))
 				{
 					// Handle mem
-					printf("mem\n");
+					if (argc == 4)
+					{
+						request = malloc(4); // "mem" + EOL sentinel
+						strcat(request, "mem");
+						requestSize = strlen(request);
+					} 
+					else if (argc == 5) 
+					{
+						int totalLength = 5 + strlen(argv[4]); // "mem" + space and EOL sentinel + <pid>
+						request = malloc(totalLength);
+						strcat(request, "mem ");
+						strcat(request, argv[4]);
+						requestSize = strlen(request);
+					}
+					else
+					{
+						goto bad_usage;
+					}
 				}
 				else if(!strcmp(argv[3], "memkill"))
 				{
 					// Handle memkill
-					printf("memkill\n");
 				}
 				else
 				{
