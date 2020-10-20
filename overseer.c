@@ -196,7 +196,7 @@ process_t *end;
 process_t* FetchInfo(pid_t pid)
 {   
     // Add data to the entry
-    process_t *new = (process_t *) calloc (1, sizeof(process_t));
+    process_t *new = (process_t *) malloc(sizeof(process_t));
     
     if(new == NULL) {  
         perror("Failed to allocate space for new process in FetchInfo()\n");
@@ -214,7 +214,7 @@ process_t* FetchInfo(pid_t pid)
         printf("PID: %d\n", pid);
 		sprintf(filename, "/proc/%d/maps", pid);
 
-		FILE *f = fopen(filename, "r");
+        printf("FILE: %s\n", filename);
 		
         char *line = NULL;
         size_t len = 0;
@@ -222,43 +222,43 @@ process_t* FetchInfo(pid_t pid)
         
         int num = 0;
         
-        while ((read = getline(&line, &len, f)) != -1)
+        FILE *file = fopen(filename, "r");
+
+        if(file != NULL)
         {
-            // uint64_t from, to;
-            // char permissions[5]; // "----\0" <--- 5 chars
-            // int offset, devMajor, devMinor, inode;
 
-            long long unsigned int min = 0, max = 0, offset = 0;
-            int dev_major = 0, dev_minor = 0;
-            long long unsigned int inode = 0;
-            char perms[32];
+            while ((read = getline(&line, &len, file)) != -1)
+            {
+                long long unsigned int min = 0, max = 0, offset = 0;
+                int dev_major = 0, dev_minor = 0;
+                long long unsigned int inode = -1;
+                char perms[32];
+                char test[100];
 
-            int val = sscanf(line,"%Lx-%Lx %31s %Lx %x:%x %Lu", &min, &max, perms, &offset, &dev_major, &dev_minor, &inode);
+                int val = sscanf(line,"%Lx-%Lx %31s %Lx %x:%x %Lu %s\n", &min, &max, perms, &offset, &dev_major, &dev_minor, &inode, test);
 
-            // static  int count = 0;
-            // count++;
-            // printf("[%d]: %s\n", count, line);
+                static  int count = 0;
+                count++;
+                // printf("[%d]: %s\n", count, line);
 
-            // int val = sscanf(line, "%lx-%lx %4s %x %2d:%2d %d", &min, &max, perms, &offset, &hr, &mins, &inode);
+                if(val == 7)
+                {   
+                    if (inode == 0)
+                    {
+                        // printf("LINE: %s\n", line);
+                        // printf("max-min = %ld\n", max-min);
+                        // printf("%Lx-%Lx %31s %Lx %x:%x %Lu\n", min, max, perms, offset, dev_major, dev_minor, inode);
 
-            if(val == 7)
-            {   
-                if (inode == 0)
-                {
-                    // printf("LINE: %s\n", line);
-                    // printf("max-min = %ld\n", max-min);
-                    // printf("%Lx-%Lx %31s %Lx %x:%x %Lu\n", min, max, perms, offset, dev_major, dev_minor, inode);
-
-                    new->bytes_of_mem += max - min;
-                    num++;
+                        new->bytes_of_mem += max - min;
+                        num++;
+                    }
                 }
             }
+            free(line);
+            fclose(file);
+
         }
-        printf("NUM INODES: %d\n", num);
-        free(line);
-            
-        fclose(f);            
-        new->next = NULL;
+        new->next = NULL;         
 	}
     return new;
 }
