@@ -196,7 +196,7 @@ process_t *end;
 process_t* FetchInfo(pid_t pid)
 {   
     // Add data to the entry
-    process_t *new = (process_t *) malloc(sizeof(process_t));
+    process_t *new = (process_t *) calloc(1, sizeof(process_t));
     
     if(new == NULL) {  
         perror("Failed to allocate space for new process in FetchInfo()\n");
@@ -443,6 +443,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             bool attemptedToKill = false;
             bool addedToList = false;
             int secsPast = 0;
+
             do
             {
                 childActive = !waitpid(childPID, &status, WNOHANG);
@@ -462,17 +463,19 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     break;
                 }
                 
-                // Track this new process
+				//pthread_mutex_unlock(&lock);
+			
+                sleep(1);
+                secsPast++;
+
+                  // Track this new process
                 //pthread_mutex_lock(&lock);
                 if(!addedToList)
                 {
                     AppendToProcessList(FetchInfo(childPID));
                     addedToList = true;
                 }
-				//pthread_mutex_unlock(&lock);
-			
-                sleep(1);
-                secsPast++;
+
             } 
             while (childActive);
             
