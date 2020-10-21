@@ -1,4 +1,4 @@
-#define _GNU_SOURCE // Used by asprintf()
+#define _GNU_SOURCE // Used by asprintf
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +40,7 @@ bool terminateThreads = false;
 #include "process.h"
 pthread_t terminationThread;
 #define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
+int processCount = 0;
 
 /*
  Function to process a received message
@@ -270,7 +271,7 @@ void AppendToProcessList(process_t *new)
 	if (new != NULL) {
 		pthread_mutex_lock(&lock);
 		// If no items in linked list we add to front
-		if(rear == NULL) {
+		if(end == NULL) {
 			start = new;
 		// If there are items then add to the rear
 		} else {
@@ -434,13 +435,8 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         }
         else
         {
-            
-            // Add child to process list
-            // process_list_add(process_create(childPID, MAX_TTL));
-            // if(logFileName != NULL)
-            //     _lprintf(logFileName, "%s has been executed with pid %d", process, childPID);
-            // else
-            //     lprintf("%s has been executed with pid %d", process, childPID);
+			// Count a new process
+			processCount++;
 			
             // Parent code
             int status;
@@ -613,6 +609,81 @@ int IsNumber(const char * s)
     return *p == '\0';
 }
 
+/* 
+ Requested memory information using "mem <pid>" command
+ Inspired by https://www.geeksforgeeks.org/print-reverse-of-a-linked-list-without-actually-reversing/
+*/
+char *processReportToSend;
+void ProcessReport(int pid, process_t *process)
+{ 
+    if (process == NULL) 
+       return; 
+  
+	// Use recursion to traverse in chronological order
+    ProcessReport(pid, process->next); 
+  
+    // This will print front last and end first
+    if (
+    process->pid == pid)
+    {
+		char *row;
+		asprintf(&row, "%s %d", process->current_time, process->bytes_of_mem);
+		if (processReportToSend == NULL)
+		{
+			asprintf(&processReportToSend, "%s", row);
+		}
+		else
+		{
+			char *temp;
+			asprintf(&temp, "%s\n%s", row, processReportToSend);
+			asprintf(&processReportToSend, "%s", temp);
+		}
+	}
+}
+
+/*
+ Requested list of all processes and their last recorded memory usage
+*/
+char *allProcessesReportToSend;
+void AllProcessesReport()
+{
+	pid_t foundProcesses[processCount];
+	int foundCount = 0;
+	process_t *process = start;
+	while(process != NULL)
+	{
+		pid_t foundPID = process->pid;
+		bool seen = false;
+		for (int i = 0; i < processCount; i++)
+		{
+			if (foundPID == foundProcesses[i])
+			{
+				seen = true;
+			}
+		}
+		if (!seen)
+		{
+			foundProcesses[foundCount] = foundPID;
+			foundCount++;
+			char *row;
+			asprintf(&row, "%d %d FAKE FILE", foundPID, process->bytes_of_mem);
+			if (allProcessesReportToSend == NULL)
+			{
+				asprintf(&allProcessesReportToSend, "%s", row);
+			}
+			else
+			{
+				char *temp;
+				asprintf(&temp, "%s\n%s", allProcessesReportToSend, row);
+				asprintf(&allProcessesReportToSend, "%s", temp);
+			}
+		}
+		
+		process = process-> next;
+		
+	} // End while loop
+} 
+
 void HandleConnection(int socket)
 {
     // Receive the message from client
@@ -645,6 +716,27 @@ void HandleConnection(int socket)
 				#ifdef DEBUG
 				lprintf("Received MEM request\n");
 				#endif
+				
+				// Check if this a basic mem request
+				if(strlen(request) == 3)
+				{
+					AllProcessesReport();
+					printf("start of report----\n%s----end of report\n", allProcessesReportToSend);
+					fflush(stdout);
+					// Must reset the report string - repeat requests still show entire history until CleanupProcessList()
+					allProcessesReportToSend = NULL;
+				}
+				else // Otherwise this mem request specifies a pid
+				{
+					// Extract the pid from the request
+					char *firstHalf = strtok(request, " ");
+					char *pid = strtok(NULL, " ");
+					ProcessReport(atoi(pid), start);
+					printf("start of report----\n%s\n-----end of report\n", processReportToSend);
+					fflush(stdout);
+					// Must reset the report string - repeat requests still show entire history until CleanupProcessList()
+					processReportToSend = NULL;
+				}
 			}
         }
         else // Request does not begin with "mem"
