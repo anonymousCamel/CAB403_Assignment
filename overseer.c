@@ -623,8 +623,7 @@ void ProcessReport(int pid, process_t *process)
     ProcessReport(pid, process->next); 
   
     // This will print front last and end first
-    if (
-    process->pid == pid)
+    if (process->pid == pid)
     {
 		char *row;
 		asprintf(&row, "%s %d", process->current_time, process->bytes_of_mem);
@@ -641,11 +640,38 @@ void ProcessReport(int pid, process_t *process)
 	}
 }
 
+// Enum for UniqueTraverse()
+enum TraverseType 
+{
+	MEM,
+	MEMKILL
+}TraverseType;
+
+char *allProcessesReportToSend; // For "mem" type
+
+// Variables for "memkill" type
+struct sysinfo {
+           long uptime;             /* Seconds since boot */
+           unsigned long loads[3];  /* 1, 5, and 15 minute load averages */
+           unsigned long totalram;  /* Total usable main memory size */
+           unsigned long freeram;   /* Available memory size */
+           unsigned long sharedram; /* Amount of shared memory */
+           unsigned long bufferram; /* Memory used by buffers */
+           unsigned long totalswap; /* Total swap space size */
+           unsigned long freeswap;  /* swap space still available */
+           unsigned short procs;    /* Number of current processes */
+           unsigned long totalhigh; /* Total high memory size */
+           unsigned long freehigh;  /* Available high memory size */
+           unsigned int mem_unit;   /* Memory unit size in bytes */
+           char _f[20-2*sizeof(long)-sizeof(int)]; /* Padding to 64 bytes */
+       };
+float percent;
+unsigned long avail_mem;
+
 /*
- Requested list of all processes and their last recorded memory usage
+ This function serves the "mem" and "memkill" requests with a traversal of only unique pids
 */
-char *allProcessesReportToSend;
-void AllProcessesReport()
+void UniqueTraverse(enum TraverseType type)
 {
 	pid_t foundProcesses[processCount];
 	int foundCount = 0;
@@ -657,32 +683,51 @@ void AllProcessesReport()
 		for (int i = 0; i < processCount; i++)
 		{
 			if (foundPID == foundProcesses[i])
-			{
 				seen = true;
-			}
 		}
 		if (!seen)
 		{
 			foundProcesses[foundCount] = foundPID;
 			foundCount++;
-			char *row;
-			asprintf(&row, "%d %d FAKE FILE", foundPID, process->bytes_of_mem);
-			if (allProcessesReportToSend == NULL)
-			{
-				asprintf(&allProcessesReportToSend, "%s", row);
-			}
-			else
-			{
-				char *temp;
-				asprintf(&temp, "%s\n%s", allProcessesReportToSend, row);
-				asprintf(&allProcessesReportToSend, "%s", temp);
-			}
+			switch(type){
+				case MEM:
+				{
+					char *row;
+					asprintf(&row, "%d %d FAKE FILE AND ARGS", foundPID, process->bytes_of_mem);
+					if (allProcessesReportToSend == NULL)
+					{
+						asprintf(&allProcessesReportToSend, "%s", row);
+					}
+					else
+					{
+						char *temp;
+						asprintf(&temp, "%s\n%s", allProcessesReportToSend, row);
+						asprintf(&allProcessesReportToSend, "%s", temp);
+					}
+					break;
+				}
+				case MEMKILL:
+				{
+					if(((process->bytes_of_mem / (float)avail_mem) * 100) >= percent)
+					{
+						printf("PLEASE SEND SIGTERM TO %d\n", foundPID);
+					}
+					break;
+				}
+				default:
+				{
+					perror("Reached default statement in UniqueTraverse()");
+					break;
+				}
+			} // End of switch
 		}
 		
 		process = process-> next;
 		
-	} // End while loop
-} 
+	} // End of while loop
+}
+
+
 
 void HandleConnection(int socket)
 {
@@ -712,6 +757,24 @@ void HandleConnection(int socket)
 				#ifdef DEBUG
 				lprintf("Received MEMKILL request\n");
 				#endif
+				
+				// Extract the percent from the request
+				char *firstHalf = strtok(request, " ");
+				char *percent_in = strtok(NULL, " ");
+				// Extract the input percentage threshold
+				percent = strtof(percent_in, NULL);
+				
+				// Extract the total usable main memory size
+				struct sysinfo info;
+				if (sysinfo(&info) < 0)
+					perror("Failed to call sysinfo in HandleMemkill");
+				avail_mem = info.totalram;
+				
+				// Check each pid in the linked list to determine their memory usage
+				enum TraverseType type;
+				type = MEMKILL;
+				UniqueTraverse(type);
+				
 			} else { // Otherwise it must be a "mem" request
 				#ifdef DEBUG
 				lprintf("Received MEM request\n");
@@ -720,7 +783,9 @@ void HandleConnection(int socket)
 				// Check if this a basic mem request
 				if(strlen(request) == 3)
 				{
-					AllProcessesReport();
+					enum TraverseType type;
+					type = MEM;
+					UniqueTraverse(type);
 					printf("start of report----\n%s----end of report\n", allProcessesReportToSend);
 					fflush(stdout);
 					// Must reset the report string - repeat requests still show entire history until CleanupProcessList()

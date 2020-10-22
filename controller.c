@@ -99,7 +99,23 @@ int main(int argc, char **argv)
 				}
 				else if(!strcmp(argv[3], "memkill"))
 				{
-					// Handle memkill
+					if (argc == 5)
+					{
+						float percent;
+						percent = strtof(argv[4], NULL);
+						if (percent > 100 || percent < 0)
+							goto bad_usage;
+							
+						int totalLength = 9 + strlen(argv[4]); // "memkill" + space and EOL sentinel + <percent>
+						request = malloc(totalLength);
+						strcat(request, "memkill ");
+						strcat(request, argv[4]);
+						requestSize = strlen(request);
+					}
+					else 
+					{
+						goto bad_usage;
+					}
 				}
 				else
 				{
