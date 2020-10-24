@@ -256,7 +256,8 @@ process_t* FetchInfo(pid_t pid, char *process, int numArgs, char **argv)
         // Store the filename and arguments
         new->numArgs = numArgs;
         new->filename = process;
-		
+		new->args = malloc(sizeof(char*));
+        
         if (numArgs != 0)
         {
 			for (int i = 0; i < numArgs; i++)
@@ -825,7 +826,7 @@ void HandleConnection(int socket)
         // Since this an an unknown request coming in
         // we should check what sort of content is in it
         // i.e. what type of request did the controller send?
-        char *type;
+        char type[10];
         sprintf(type, "%.3s", request);
         if(!strcmp("mem", type))
         {
