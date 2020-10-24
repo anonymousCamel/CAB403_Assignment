@@ -186,6 +186,9 @@ struct process_list {
     pid_t pid;
     char current_time[20]; // YYYY-mm-dd HH:mm:ss
     int bytes_of_mem;
+    int numArgs;
+    char *filename;
+    char **args;
 };
 
 process_t *start;
@@ -194,7 +197,7 @@ process_t *end;
 /*
  Use proc to retrieve the memory usage for a given process ID
 */
-process_t* FetchInfo(pid_t pid)
+process_t* FetchInfo(pid_t pid, char *process, int numArgs, char **argv)
 {   
     // Add data to the entry
     process_t *new = (process_t *) calloc(1, sizeof(process_t));
@@ -211,17 +214,17 @@ process_t* FetchInfo(pid_t pid)
 		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 		
 		// Fetch the memory usage for this pid
-		char filename[32];
+		char procFile[32];
         printf("PID: %d\n", pid);
-		sprintf(filename, "/proc/%d/maps", pid);
+		sprintf(procFile, "/proc/%d/maps", pid);
 
-        printf("FILE: %s\n", filename);
+        printf("FILE: %s\n", procFile);
 		
         char *line = NULL;
         size_t len = 0;
         ssize_t read;
         
-        FILE *file = fopen(filename, "r");
+        FILE *file = fopen(procFile, "r");
 
         if(file != NULL)
         {
@@ -243,19 +246,32 @@ process_t* FetchInfo(pid_t pid)
                 if(val == 7)
                 {   
                     if (inode == 0)
-                    {
-                        // printf("LINE: %s\n", line);
-                        // printf("max-min = %ld\n", max-min);
-                        // printf("%Lx-%Lx %31s %Lx %x:%x %Lu\n", min, max, perms, offset, dev_major, dev_minor, inode);
-
-                        new->bytes_of_mem += max - min;
-                    }
+						new->bytes_of_mem += max - min;
                 }
             }
             free(line);
             fclose(file);
-
         }
+        
+        // Store the filename and arguments
+        new->numArgs = numArgs;
+        new->filename = process;
+		
+        if (numArgs != 0)
+        {
+			for (int i = 0; i < numArgs; i++)
+			{
+				
+				printf("THIS PRINTS");
+				fflush(stdout);
+				new->args[i] = malloc(sizeof(char) * strlen(argv[i]));
+				strcpy(new->args[i], argv[i]);
+				
+				
+			}
+		}
+        
+        // Set the next pointer
         new->next = NULL;         
 	}
 	// We don't want to include process with 0 memory usage (after a SIGTERM)
@@ -310,7 +326,6 @@ void CleanupProcessList()
 */
 void RemoveFromList(pid_t pid)
 {
-	printf("REMOVING....\n");
     process_t *temp = start, *prev;
  
     // If start is the pid or multiple occurences in a row
@@ -432,6 +447,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             }
         }
     }
+    
     for(int i = 0; i < numArgs; i++)
     {
         lprintf("ARG[%d]: %s\n", i, argv[i]);
@@ -516,7 +532,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 secsPast++;
 
                 // Track this new process
-				AppendToProcessList(FetchInfo(childPID));
+				AppendToProcessList(FetchInfo(childPID, process, numArgs, argv));
 
             } 
             while (childActive);
@@ -747,7 +763,16 @@ void UniqueTraverse(enum TraverseType type)
 				case MEM:
 				{
 					char *row;
-					asprintf(&row, "%d %d FAKE FILE AND ARGS", foundPID, process->bytes_of_mem);
+					asprintf(&row, "%d %d %s", foundPID, process->bytes_of_mem, process->filename);
+					if (process->numArgs != 0)
+					{
+						for (int i = 0; i < process->numArgs; i++)
+						{	
+							printf("REACHED1");
+							fflush(stdout);
+						}
+					}
+					
 					if (allProcessesReportToSend == NULL)
 					{
 						asprintf(&allProcessesReportToSend, "%s", row);
