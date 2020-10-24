@@ -3,14 +3,20 @@
 CC			= gcc
 CFLAGS		= -Wall -g
 LDFLAGS		= -pthread -lm
-OBJFILES	= overseer.o queue.o process.o
-TARGET		= overseer
+OVERSEER_OBJFILES	= overseer.o queue.o
+OVERSEER		= overseer
+CONTROLLER_OBJFILES	= controller.o
+CONTROLLER		= controller
 
 
-all: $(TARGET)
+all: $(OVERSEER) $(CONTROLLER)
 
-$(TARGET): $(OBJFILES)
-	$(CC) $(CFLAGS) -o $(TARGET) $(OBJFILES) $(LDFLAGS)
+$(OVERSEER): $(OVERSEER_OBJFILES)
+	$(CC) $(CFLAGS) -o $(OVERSEER) $(OVERSEER_OBJFILES) $(LDFLAGS)
+
+$(CONTROLLER): $(CONTROLLER_OBJFILES)
+	$(CC) $(CFLAGS) -o $(CONTROLLER) $(CONTROLLER_OBJFILES) $(LDFLAGS)
 
 clean:
-	rm -f $(OBJFILES) $(TARGET) *~
+	rm -f $(OVERSEER_OBJFILES) $(OVERSEER) *~
+	rm -f $(CONTROLLER_OBJFILES) $(CONTROLLER) *~

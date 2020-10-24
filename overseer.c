@@ -60,7 +60,7 @@ char *recv_msg(int fd)
 
         if(tempBuffer != NULL)
         {
-            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_WAITALL)) > 0)
+            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_DONTWAIT)) > 0)
             {
                 // If the incoming request is larger than our buffer
                 // resize the buffer to accomidate the larger request
@@ -783,7 +783,9 @@ void UniqueTraverse(enum TraverseType type)
 	pid_t foundProcesses[processCount];
 	memset(foundProcesses, '0', sizeof(foundProcesses)); // Must reset the found array
 	int foundCount = 0;
+    free(allProcessesReportToSend);
 	allProcessesReportToSend = NULL; // Must reset the report string
+
 	process_t *process = start;
 	while(process != NULL)
 	{
@@ -910,7 +912,20 @@ void HandleConnection(int socket)
 					UniqueTraverse(type);
 					printf("start of report----\n%s\n----end of report\n", allProcessesReportToSend);
 					fflush(stdout);
-					
+                    
+                    if(allProcessesReportToSend != NULL)
+                    {
+                         // Send report to controller
+                        send(socket, allProcessesReportToSend, strlen(allProcessesReportToSend), 0);
+                    }
+                    else
+                    {
+                        // Report is null so no report available
+                        char msg[] = "No report available at this time";
+                        send(socket, msg, strlen(msg), 0);
+                    }
+                    
+
 				}
 				else // Otherwise this mem request specifies a pid
 				{
@@ -920,8 +935,23 @@ void HandleConnection(int socket)
 					ProcessReport(atoi(pid), start);
 					printf("start of report----\n%s\n-----end of report\n", processReportToSend);
 					fflush(stdout);
+
+                    if(processReportToSend != NULL)
+                    {
+                         // Send report to controller
+                        send(socket, processReportToSend, strlen(processReportToSend), 0);
+                    }
+                    else
+                    {
+                        // Report is null so no report available
+                        char msg[] = "No report available at this time";
+                        send(socket, msg, strlen(msg), 0);
+                    }
+
+
 					// Must reset the report for next time
 					processReportToSend = NULL;
+                    free(processReportToSend);
 				}
 			}
         }
@@ -1011,61 +1041,61 @@ void CleanupThreads()
 }
 
 #include <sys/time.h>
-void TerminationThreadFunction()
-{
+// void TerminationThreadFunction()
+// {
 
-    while(!terminateThreads)
-    {
+//     while(!terminateThreads)
+//     {
 
-        pthread_mutex_lock(&processListLock);
-        // Check if any process has expired
-        processNode *tempNode = processHead;
-        pthread_mutex_unlock(&processListLock);
+//         pthread_mutex_lock(&processListLock);
+//         // Check if any process has expired
+//         processNode *tempNode = processHead;
+//         pthread_mutex_unlock(&processListLock);
 
 
-        // lprintf("BEFORE-THREAD");
-        struct timeval t1, t2;
-        double elapsedTime;
+//         // lprintf("BEFORE-THREAD");
+//         struct timeval t1, t2;
+//         double elapsedTime;
 
-        while(tempNode != NULL)
-        {
+//         while(tempNode != NULL)
+//         {
 
-            // start timer
-            gettimeofday(&t1, NULL);
+//             // start timer
+//             gettimeofday(&t1, NULL);
 
-            if(process_expired(tempNode->process))
-            {
-                pid_t pid = tempNode->process->processID;
+//             if(process_expired(tempNode->process))
+//             {
+//                 pid_t pid = tempNode->process->processID;
 
-                if(!tempNode->process->attemptedToKill)
-                    lprintf("sent SIGTERM to %d", pid);
-                else
-                    lprintf("sent SIGKILL to %d", pid);
+//                 if(!tempNode->process->attemptedToKill)
+//                     lprintf("sent SIGTERM to %d", pid);
+//                 else
+//                     lprintf("sent SIGKILL to %d", pid);
 
-                process_terminate(tempNode->process);
+//                 process_terminate(tempNode->process);
                
-            }
-            else 
-            {
-                // printf("ELSE CALLED\n");
-            }
-            tempNode = tempNode->next;
+//             }
+//             else 
+//             {
+//                 // printf("ELSE CALLED\n");
+//             }
+//             tempNode = tempNode->next;
 
-            // stop timer
-            gettimeofday(&t2, NULL);
+//             // stop timer
+//             gettimeofday(&t2, NULL);
 
-            // compute and print the elapsed time in millisec
-            elapsedTime = (t2.tv_sec - t1.tv_sec) * 1000.0;      // sec to ms
-            elapsedTime += (t2.tv_usec - t1.tv_usec) / 1000.0;   // us to ms
-            // printf("%f ms.\n", elapsedTime);
-        }
+//             // compute and print the elapsed time in millisec
+//             elapsedTime = (t2.tv_sec - t1.tv_sec) * 1000.0;      // sec to ms
+//             elapsedTime += (t2.tv_usec - t1.tv_usec) / 1000.0;   // us to ms
+//             // printf("%f ms.\n", elapsedTime);
+//         }
 
-        // lprintf("AFTER-THREAD");
+//         // lprintf("AFTER-THREAD");
 
 
-        sleep(1);
-    }
-}
+//         sleep(1);
+//     }
+// }
 
 bool runServer = true;
 int serverSocket; // The ID of the Socket

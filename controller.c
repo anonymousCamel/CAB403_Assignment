@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdbool.h>
 
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -41,6 +42,59 @@ char* FormatRequest(RequestType type, char *body, int size)
 	return NULL;
 }
 
+/*
+ Function to process a received message
+*/
+char *recv_msg(int fd)
+{
+    const int maxAlloc = 1000;
+
+    char *buffer = calloc(sizeof(char), maxAlloc);
+
+    if(buffer != NULL)
+    {
+        int received = 0;
+        int totalBytes = 0;
+
+        char *tempBuffer = calloc(sizeof(char), maxAlloc);
+
+        if(tempBuffer != NULL)
+        {
+            while((received = recv(fd, tempBuffer, maxAlloc - 1, 0)) > 0)
+            {
+                // If the incoming request is larger than our buffer
+                // resize the buffer to accomidate the larger request
+                if(received < totalBytes + received)
+                {
+                    buffer = realloc(buffer, totalBytes + received + 1);
+
+                    if(buffer == NULL)
+                    {
+                        perror("Could not allocate enough memory for message");
+                        free(tempBuffer);
+                        return NULL;
+                    }
+                }
+
+                strcat(buffer, tempBuffer);
+
+                totalBytes += received;
+
+                // Empty temp buffer for next round
+                tempBuffer = memset(tempBuffer, 0, maxAlloc);
+            }
+            free(tempBuffer);
+        }
+    }
+    else
+    {
+        perror("Unable to allocate memory to receive message");
+        return "";
+    }
+
+    return buffer;
+}
+
 
 // Function forward declarations
 int validate_ip(char *ip);
@@ -66,6 +120,7 @@ int main(int argc, char **argv)
 		// Convert port from ascii to int
 		int port = atoi(argv[2]);
 
+		bool expectsReportBack = false;
 
 		// Check if provided IP and Port are valid
 		if(!strcmp(argv[1], "localhost")) strcpy(argv[1], "127.0.0.1");
@@ -83,6 +138,7 @@ int main(int argc, char **argv)
 						request = malloc(4); // "mem" + EOL sentinel
 						strcat(request, "mem");
 						requestSize = strlen(request);
+						expectsReportBack = true;
 					} 
 					else if (argc == 5) 
 					{
@@ -91,6 +147,7 @@ int main(int argc, char **argv)
 						strcat(request, "mem ");
 						strcat(request, argv[4]);
 						requestSize = strlen(request);
+						expectsReportBack = true;
 					}
 					else
 					{
@@ -186,6 +243,23 @@ int main(int argc, char **argv)
 						if(send(mainSocket, request, requestSize, 0) == requestSize)
 						{
 							// Sent successfully
+							if(expectsReportBack)
+							{
+								// Receive the report back from Overseer
+								char *report = NULL;
+								report = recv_msg(mainSocket);
+
+								if(report != NULL)
+								{
+									printf("%s\n", report);
+								}
+								else
+								{
+									printf("Could not receive report!");
+								}
+								
+								free(report);
+							}
 						}
 						else
 						{
