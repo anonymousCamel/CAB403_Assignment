@@ -266,12 +266,16 @@ process_t* FetchInfo(pid_t pid)
 	}
 }
 
+/*
+ This function adds a new process struct to the linked list
+*/ 
 void AppendToProcessList(process_t *new)
 {
+	// Avoid adding entries with 0 bytes of memory usage
 	if (new != NULL) {
 		pthread_mutex_lock(&lock);
 		// If no items in linked list we add to front
-		if(end == NULL) {
+		if(start == NULL) {
 			start = new;
 		// If there are items then add to the rear
 		} else {
@@ -299,6 +303,49 @@ void CleanupProcessList()
 }
 
 // END OF TO INCLUDE IN HEADER FILE ////
+
+
+/*
+ Remove a process from the history when it's terminated
+*/
+void RemoveFromList(pid_t pid)
+{
+	printf("REMOVING....\n");
+    process_t *temp = start, *prev;
+ 
+    // If start is the pid or multiple occurences in a row
+    while (temp != NULL && temp->pid == pid) 
+    {
+        start = temp->next;
+        free(temp); 
+        temp = start;
+    }
+ 
+    // Delete occurrences other than head
+    while (temp != NULL) 
+    {
+        // Search for the key to be deleted, keep track of
+        // the previous node as we need to change
+        while (temp != NULL && temp->pid != pid) 
+        {
+            prev = temp;
+            temp = temp->next;
+        }
+ 
+        // If key was not present in linked list
+        if (temp == NULL)
+            return;
+ 
+        // Unlink the node from linked list
+        prev->next = temp->next;
+ 
+        free(temp); // Free memory
+ 
+        // Update Temp for next iteration of outer loop
+        temp = prev->next;
+    }
+    processCount--;
+}
 
 /****
  * Executes a process
@@ -474,6 +521,9 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             } 
             while (childActive);
             
+            // Remove the finished process
+            RemoveFromList(childPID);
+            
             *outVal = status;
 
             // free process and argv in parent
@@ -503,6 +553,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
 
     return -1;
 }
+
 
 void HandleFile(char *request)
 {
@@ -593,8 +644,7 @@ void HandleFile(char *request)
         else
             lprintf("could not execute %s\n", request);
     }
-
-
+    
     free(logFileName);
     free(outFileName);
 }
@@ -674,7 +724,9 @@ unsigned long avail_mem;
 void UniqueTraverse(enum TraverseType type)
 {
 	pid_t foundProcesses[processCount];
+	memset(foundProcesses, '0', sizeof(foundProcesses)); // Must reset the found array
 	int foundCount = 0;
+	allProcessesReportToSend = NULL; // Must reset the report string
 	process_t *process = start;
 	while(process != NULL)
 	{
@@ -683,7 +735,9 @@ void UniqueTraverse(enum TraverseType type)
 		for (int i = 0; i < processCount; i++)
 		{
 			if (foundPID == foundProcesses[i])
+			{
 				seen = true;
+			}
 		}
 		if (!seen)
 		{
@@ -710,7 +764,8 @@ void UniqueTraverse(enum TraverseType type)
 				{
 					if(((process->bytes_of_mem / (float)avail_mem) * 100) >= percent)
 					{
-						printf("PLEASE SEND SIGTERM TO %d\n", foundPID);
+						kill(foundPID, SIGKILL);
+						lprintf("sent SIGKILL to %d", foundPID);
 					}
 					break;
 				}
@@ -786,10 +841,9 @@ void HandleConnection(int socket)
 					enum TraverseType type;
 					type = MEM;
 					UniqueTraverse(type);
-					printf("start of report----\n%s----end of report\n", allProcessesReportToSend);
+					printf("start of report----\n%s\n----end of report\n", allProcessesReportToSend);
 					fflush(stdout);
-					// Must reset the report string - repeat requests still show entire history until CleanupProcessList()
-					allProcessesReportToSend = NULL;
+					
 				}
 				else // Otherwise this mem request specifies a pid
 				{
@@ -799,7 +853,7 @@ void HandleConnection(int socket)
 					ProcessReport(atoi(pid), start);
 					printf("start of report----\n%s\n-----end of report\n", processReportToSend);
 					fflush(stdout);
-					// Must reset the report string - repeat requests still show entire history until CleanupProcessList()
+					// Must reset the report for next time
 					processReportToSend = NULL;
 				}
 			}
