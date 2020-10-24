@@ -176,26 +176,49 @@ void _lprintf(char *filename, const char *format, ...)
     }
 }
 
-
 //
 // Following to be moved into include files
 //
+typedef struct info_list info_t;
+struct info_list {
+	int numArgs;
+    char *filename;
+    char **args;
+};
+
 typedef struct process_list process_t;
 struct process_list {     
     process_t *next;  
     pid_t pid;
     char current_time[20]; // YYYY-mm-dd HH:mm:ss
     int bytes_of_mem;
-    int numArgs;
-    char *filename;
-    char **args;
+    info_t *info;
 };
 
 process_t *start;
 process_t *end;
 
 /*
- Use proc to retrieve the memory usage for a given process ID
+ Check if we have already recorded the info for this pid
+*/
+info_t* GetExistingInfo(pid_t pid)
+{
+	process_t *process = start;
+	while(process != NULL)
+	{
+		if(process->pid == pid)
+		{
+			if(process->info != NULL)
+				return process->info;
+		}
+		process = process->next;
+	}
+	return NULL;
+}
+
+/*
+ This function sets the data for a new process and once every second
+ uses proc to retrieve the memory usage for a given process ID
 */
 process_t* FetchInfo(pid_t pid, char *process, int numArgs, char **argv)
 {   
@@ -253,23 +276,40 @@ process_t* FetchInfo(pid_t pid, char *process, int numArgs, char **argv)
             fclose(file);
         }
         
-        // Store the filename and arguments
-        new->numArgs = numArgs;
-        new->filename = process;
-		new->args = malloc(sizeof(char*));
-        
-        if (numArgs != 0)
+        // Store the filename and arguments once
+        info_t *existingInfo = GetExistingInfo(pid);
+        if(existingInfo == NULL)
         {
-			for (int i = 0; i < numArgs; i++)
+			info_t *info = (info_t *) calloc(1, sizeof(info_t));
+			info->numArgs = numArgs;
+			info->filename = process;
+			info->args = malloc(numArgs * sizeof(char*));
+			if(info->args == NULL)
 			{
-				
-				printf("THIS PRINTS");
-				fflush(stdout);
-				new->args[i] = malloc(sizeof(char) * strlen(argv[i]));
-				strcpy(new->args[i], argv[i]);
-				
-				
+				perror("Failed to malloc new->args in FetchInfo()");
+				exit(0);
 			}
+			
+			if (numArgs != 0)
+			{
+				for (int i = 0; i < numArgs; i++)
+				{
+					info->args[i] = malloc(sizeof(char) * strlen(argv[i]));
+					
+					if(info->args[i] == NULL)
+					{
+						perror("Failed to malloc new->args[i] in FetchInfo()");
+						exit(0);
+					}
+						
+					strcpy(info->args[i], argv[i]);
+				}
+			}
+			new->info = info;
+		}
+		else 
+		{
+			new->info = existingInfo;
 		}
         
         // Set the next pointer
@@ -764,13 +804,14 @@ void UniqueTraverse(enum TraverseType type)
 				case MEM:
 				{
 					char *row;
-					asprintf(&row, "%d %d %s", foundPID, process->bytes_of_mem, process->filename);
-					if (process->numArgs != 0)
+					asprintf(&row, "%d %d %s", foundPID, process->bytes_of_mem, process->info->filename);
+					if (process->info->numArgs != 0)
 					{
-						for (int i = 0; i < process->numArgs; i++)
+						for (int i = 0; i < process->info->numArgs; i++)
 						{	
-							printf("REACHED1");
-							fflush(stdout);
+							char *temp;
+							asprintf(&temp, "%s %s", row, process->info->args[i]);
+							asprintf(&row, "%s", temp);
 						}
 					}
 					
