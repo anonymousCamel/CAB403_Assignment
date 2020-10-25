@@ -688,8 +688,8 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 if(file)
                 {
                     // Redirect stderror and stdout to file
-                    dup2(file, STDERR_FILENO);
                     dup2(file, STDOUT_FILENO);
+                    dup2(file, STDERR_FILENO);
                     close(file);
                 }
                 else
@@ -814,25 +814,7 @@ void HandleFile(char *request)
     int expiryTime = DEFAULT_TTL; // The max amount of seconds a process can run for 
     char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
     
-    // Handle -log flag
-    if((posTemp = strstr(request, "-log")) != NULL)
-    {
 
-        logFileName = calloc(FILENAME_MAX, sizeof(char));
-
-        if(sscanf(posTemp, "-log %s", logFileName) != 1)
-        {
-            lprintf("Error: Could not extract log file name");
-        }
-        else
-        {
-            hasLogFlag = true;
-            int flagLen = strlen(logFileName) + strlen("-log ") + 1;
-
-            // Remove the -log flag and its argument from the request string
-            request = memmove(request, posTemp + flagLen, strlen(request));
-        }
-    }
     // Handle -o flag
     if((posTemp = strstr(request, "-o")) != NULL)
     {
@@ -855,6 +837,25 @@ void HandleFile(char *request)
             // Remove the -o flag and its argument from the request string
             int flagLen = strlen(outFileName) + strlen("-o ") + 1;
             // Remove the -o flag and filename from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
+    }
+     // Handle -log flag
+    if((posTemp = strstr(request, "-log")) != NULL)
+    {
+
+        logFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(posTemp, "-log %s", logFileName) != 1)
+        {
+            lprintf("Error: Could not extract log file name");
+        }
+        else
+        {
+            hasLogFlag = true;
+            int flagLen = strlen(logFileName) + strlen("-log ") + 1;
+
+            // Remove the -log flag and its argument from the request string
             request = memmove(request, posTemp + flagLen, strlen(request));
         }
     }
