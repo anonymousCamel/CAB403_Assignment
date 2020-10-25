@@ -124,6 +124,13 @@ char *recv_msg(int fd)
 bool checkFileArgs(char *request)
 {
 
+	if(request[0] == '-')
+	{
+		// Check to see if the first couple of chars are not 'log' or 'o' or 't'
+		if(!(request[1] == 'l' && request[2] == 'o' && request[3] == 'g') && !(request[1] == 'o') && !(request[1] == 't'))
+			return false;
+	}
+
 	bool hasOFlag = false;
     bool hasLogFlag = false;
     bool hasTFlag = false;
