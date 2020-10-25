@@ -5,20 +5,24 @@
 
 #include "queue.h"
 
-// Append a new job the back of the queue
-void enqueue(int socket, struct sockaddr_in clientaddr)  
+/****
+ * Append a new job the back of the queue.
+ * 
+ * arguments:
+ *    socket: The client socket we received from
+ *    clientaddr: The client IP and port
+ * 
+*/
+void Enqueue(int socket, struct sockaddr_in clientaddr)  
 {  
 	// Allocate space for the new element
 	node_t *new = (node_t *) malloc (sizeof(node_t));  
-	
-  printf("ADDED TO QUEUE\n");
 
 	// Check if successful
     if(new == NULL) {  
         perror("Failed to allocate space for new node in enqueue()\n");
         exit(0); 
     } else {
-		// strcpy(new->data, job); // Set the data for the new node
 		
     new->socket = socket;
     new->clientaddr = clientaddr;
@@ -35,21 +39,26 @@ void enqueue(int socket, struct sockaddr_in clientaddr)
     } 
 }
 
-// Return a job from the head of the queue and delete it
-int dequeue(struct sockaddr_in *clientaddr)
+/****
+ * Return a job from the head of the queue and delete it.
+ * 
+ * arguments:
+ *    clientaddr: The client IP and port
+ * return:
+ *    The socket with a waiting request
+ * 
+*/
+int Dequeue(struct sockaddr_in *clientaddr)
 {  
 	  int socket = 0;
 	  // If there are no elements we return NULL
     if(front != NULL) 
     {
 		 node_t *ptr = front;
-        
         socket = ptr->socket;
-
         *clientaddr = ptr->clientaddr;
-
-        // asprintf(&job, (char*)ptr->data);
         front = front->next;
+        
         // If there are no more elements set the rear to NULL
         if (front == NULL) { rear = NULL; }
         free(ptr);

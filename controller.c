@@ -1,49 +1,69 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdbool.h>
-
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
-
 #include <string.h>
 #include <ctype.h>
 
-
+// When the user enters an invalid command or --help we display the usage string
 #define USAGE_STRING "Usage: controller <address> <port> {[-o out_file] [-log log_file] [-t seconds] <file> [arg...] | mem [pid] | memkill <percent>}\n"
 
-#define DEBUG
-
-enum RequestType
-{
-	EXECUTE,
-	MEM,
-	MEMKILL
-};
-typedef enum RequestType RequestType;
-
-struct Request
-{
-	RequestType type;
-	char *body;
-	int size;
-};
-typedef struct Request Request;
-
-
-/***
- * Creates a Request
+/****
+ * This function is used in IP address validation by TutorialsPoint.
  * 
+ * arguments:
+ *    str: string to validate
+ * return:
+ *    0 if not a number otherwise 1
 */
-char* FormatRequest(RequestType type, char *body, int size)
-{
-	return NULL;
+int ValidateNumber(char *str) {
+   while (*str) {
+      if(!isdigit(*str)){ // If the character is not a number, return false
+         return 0;
+      }
+      str++; // Point to next character
+   }
+   return 1;
 }
 
-/*
- Function to process a received message
+/****
+ * This is the function that validates an IP address by TutorialsPoint.
+ * 
+ * arguments:
+ *    ip: the string to validate
+ * return:
+ *    0 if invalid otherwise 1
+*/
+int ValidateIP(char *ip) { // Check whether the IP is valid or not
+   int num, dots = 0;
+   char *ptr;
+   if (ip == NULL) { return 0; }
+   char copy[32];
+   strcpy(copy, ip);
+   ptr = strtok(copy, "."); // Cut the string using dor delimiter
+   if (ptr == NULL) { return 0; }
+   while (ptr) {
+	   // Check whether the sub string is holding only number or not
+      if (!ValidateNumber(ptr)) { return 0; }
+      num = atoi(ptr); // Convert substring to number
+      if (num >= 0 && num <= 255) {
+            ptr = strtok(NULL, "."); // Cut the next part of the string
+            if (ptr != NULL) { dots++; } // Increase the dot count
+      } else { return 0; }
+    }
+    if (dots != 3) { return 0; } // If the number of dots are not 3, return false
+    return 1; // Must be valid IP address
+}
+
+/****
+ * Function to process a received message.
+ * 
+ * arguments:
+ *    fd: The socket we're receiving on
 */
 char *recv_msg(int fd)
 {
@@ -94,7 +114,6 @@ char *recv_msg(int fd)
 
     return buffer;
 }
-
 
 /**
  * Checks to make sure that all arguments for File command are in the right order
@@ -197,6 +216,14 @@ bool checkFileArgs(char *request)
 int validate_ip(char *ip);
 int validate_number(char *str);
 
+/****
+ * Entry point of the controller program.
+ * 
+ * arguments:
+ *    ip: the string to validate
+ * return:
+ *    0 if failed otherwise 1 for success
+*/
 int main(int argc, char **argv)
 {
 	int requestSize; // Size of request in bytes
@@ -204,15 +231,13 @@ int main(int argc, char **argv)
 
 	if((argc >= 3 && !strcmp(argv[1], "--help")) || argc < 3)
 	{
+		// We use a goto to save repeating ourselves
 		bad_usage:
 		printf(USAGE_STRING);
 	}
 	else
 	{
-
-		//argv[0] = controller
-		//argv[1] = ip
-		//argv[2] = port
+		// argv[0] = controller, argv[1] = ip and argv[2] = port
 
 		// Convert port from ascii to int
 		int port = atoi(argv[2]);
@@ -222,14 +247,13 @@ int main(int argc, char **argv)
 		// Check if provided IP and Port are valid
 		if(!strcmp(argv[1], "localhost")) strcpy(argv[1], "127.0.0.1");
 		
-		if(validate_ip(argv[1]) && port > 0 && port < 65535)
+		if(ValidateIP(argv[1]) && port > 0 && port < 65535)
 		{
 			if(argv[3] != NULL && strlen(argv[3]) > 0)
 			{
-				// Check next set of arguments
+				// Check first command argument for a match with "mem" first
 				if(!strcmp(argv[3], "mem"))
 				{
-					// Handle mem
 					if (argc == 4)
 					{
 						request = malloc(4); // "mem" + EOL sentinel
@@ -251,6 +275,7 @@ int main(int argc, char **argv)
 						goto bad_usage;
 					}
 				}
+				// Then we match for "memkill" second
 				else if(!strcmp(argv[3], "memkill"))
 				{
 					if (argc == 5)
@@ -271,10 +296,9 @@ int main(int argc, char **argv)
 						goto bad_usage;
 					}
 				}
+				// Else it must be a file request
 				else
 				{
-					// Handle file
-
 					// Since an "infinite" number of arguments is allowed, we need to
 					// find out the total length of the message to send. To do this,
 					// we can just see how many arguments we have (argc), subtract
@@ -291,7 +315,7 @@ int main(int argc, char **argv)
 						totalLength += strlen(argv[3 + i]);
 					}
 
-					// accomdiate space for the white spaces after each argument, except the last one, 
+					// Accomodate space for the white spaces after each argument, except the last one, 
 					// hence the subtraction of 1
 					totalLength += argc - 1; 
 
@@ -318,29 +342,31 @@ int main(int argc, char **argv)
 						goto bad_usage;
 					}
 				}
+
 				//
 				// BEGIN NETWORKING STUFF
 				//
 
+
+				/*
+				 Now we begin the networking stuff
+				*/ 
+				
 				// Create our socket
 				int mainSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
 				if(mainSocket != -1)
 				{
 					// Fill in the server's info so that we can connect to it
-					struct sockaddr_in overseerAddr = {0}; // might need to use memset, not sure
+					struct sockaddr_in overseerAddr = {0};
 					overseerAddr.sin_port = htons(port);
 					overseerAddr.sin_family = AF_INET;
 					inet_aton(argv[1], &overseerAddr.sin_addr);
 
-					// Conect the socket to the server/overseer
+					// Conect the socket to the server/Overseer
 					if(connect(mainSocket, (struct sockaddr*)&overseerAddr, sizeof(struct sockaddr_in)) == 0)
 					{
-						// Connected successfully
-						#ifdef DEBUG
-						printf("Request: %s || Size: %d\n", request, requestSize);
-						#endif
-						// Send request over to server/overseer
+						// Connected successfully now send request over
 
 						if(send(mainSocket, request, requestSize, 0) == requestSize)
 						{
@@ -366,12 +392,14 @@ int main(int argc, char **argv)
 						else
 						{
 							perror("Could not send request to server or sent partial request");
+							return 0;
 						}
 						
 					}
 					else
 					{
 						perror("Could not connect to server");
+						return 0;
 					}
 
 					// End communication by closing socket
@@ -380,12 +408,13 @@ int main(int argc, char **argv)
 				else
 				{
 					perror("Could not create socket");
+					return 0;
 				}
 
 				// Tidy up
 				free(request);
-			}
-			else
+			} 
+			else // If arg[3] == NULL or strlen < 1
 			{
 				goto bad_usage;
 			}
@@ -393,40 +422,11 @@ int main(int argc, char **argv)
 		}
 		else
 		{
-			fprintf(stderr, "Provided IP or Port is invalid\n");
+			fprintf(stderr, "Could not connect to overseer at %s %s\n", argv[1], argv[2]);
+			return 0;
 		}
 	}
-	return 0;
+	return 1;
 }
 
 
-// Also used in IP validation by TutorialsPoint
-int validate_number(char *str) {
-   while (*str) {
-      if(!isdigit(*str)){ // if the character is not a number, return false
-         return 0;
-      }
-      str++; // point to next character
-   }
-   return 1;
-}
-int validate_ip(char *ip) { // check whether the IP is valid or not
-   int num, dots = 0;
-   char *ptr;
-   if (ip == NULL) { return 0; }
-   char copy[32];
-   strcpy(copy, ip);
-   ptr = strtok(copy, "."); // cut the string using dor delimiter
-   if (ptr == NULL) { return 0; }
-   while (ptr) {
-	   // check whether the sub string is holding only number or not
-      if (!validate_number(ptr)) { return 0; }
-      num = atoi(ptr); // convert substring to number
-      if (num >= 0 && num <= 255) {
-            ptr = strtok(NULL, "."); //cut the next part of the string
-            if (ptr != NULL) { dots++; } //increase the dot count
-      } else { return 0; }
-    }
-    if (dots != 3) { return 0; } // if the number of dots are not 3, return false
-    return 1; // must be valid IP addr
-}
