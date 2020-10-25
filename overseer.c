@@ -16,6 +16,8 @@
 #include <sys/file.h>
 #include <math.h>
 
+#include <sys/sysinfo.h>
+
 #include <fcntl.h> // Open
 #include <time.h> // Used to print the date and time
 
@@ -198,22 +200,6 @@ enum TraverseType
 	MEMKILL
 }TraverseType;
 
-// Variables for "memkill" type
-struct sysinfo {
-           long uptime;             /* Seconds since boot */
-           unsigned long loads[3];  /* 1, 5, and 15 minute load averages */
-           unsigned long totalram;  /* Total usable main memory size */
-           unsigned long freeram;   /* Available memory size */
-           unsigned long sharedram; /* Amount of shared memory */
-           unsigned long bufferram; /* Memory used by buffers */
-           unsigned long totalswap; /* Total swap space size */
-           unsigned long freeswap;  /* swap space still available */
-           unsigned short procs;    /* Number of current processes */
-           unsigned long totalhigh; /* Total high memory size */
-           unsigned long freehigh;  /* Available high memory size */
-           unsigned int mem_unit;   /* Memory unit size in bytes */
-           char _f[20-2*sizeof(long)-sizeof(int)]; /* Padding to 64 bytes */
-       };
 float percent;
 unsigned long avail_mem;
 
@@ -807,7 +793,6 @@ void HandleFile(char *request)
     // Check if the -o or -log flags are in the request
     bool hasOFlag = false;
     bool hasLogFlag = false;
-    bool hasTFlag = false;
 
     char *outFileName = NULL; // The name of the output file for the -o flag
     char *logFileName = NULL; // The name of the log file for the -log flag
@@ -868,7 +853,6 @@ void HandleFile(char *request)
         }
         else
         {
-            hasTFlag = true;
             // Inspired by https://stackoverflow.com/questions/3068397/finding-the-length-of-an-integer-in-c
             int flagLen = floor(log10(abs(expiryTime))) + 1 + strlen("-t ") + 1;
 
@@ -1173,7 +1157,7 @@ int main(int argc, char **argv)
                 {
                     // Log connection to console
                     char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-                    lprintf("connection received from %s %d", ip_addr, ntohs(clientaddr.sin_port));
+                    lprintf("connection received from %s", ip_addr);
 
                     pthread_mutex_lock(&lock);
                     
