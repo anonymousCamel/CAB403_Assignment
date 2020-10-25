@@ -36,14 +36,455 @@ pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
 #include "queue.h"
 
-// Include the processes implementation
-#include "process.h"
-pthread_t terminationThread;
-#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
-int processCount = 0;
+// This is a bit of a hack, but essentially
+// _lprintf had a previous implementation
+// that did not allow to output to a specific file
+// so, to avoid ugly code and having to change
+// a bunch of things, I've instead just made this macro
+// that allows the previous call to _lprintf to work just fine
+// but now it also accepts a file name at the beginning.
+/****
+ * _lprintf had a previous implementation that did not allow to output to a specific file,
+ * so, to avoid ugly code and having to change a bunch of things, I've instead just made this macro
+ * that allows the previous call to _lprintf to work just fine but now it also accepts a file name at the beginning.
+ * 
+ * arguments:
+ *    filename: to write to
+ * 	  format: argument for va_start
+ * 
+*/
+#define lprintf(...) _lprintf(NULL, __VA_ARGS__)
+// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
+void _lprintf(char *filename, const char *format, ...)
+{
+    char buffer[512] = "";  
+    va_list args;
+    va_start(args,format);
+    vsnprintf(buffer, 512, format, args);
+    va_end(args);   
+    
+    time_t t = time(NULL);
+    struct tm tm = *localtime(&t);
+    
+    if(filename == NULL)
+    {
+        printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+    }
+    else
+    {
+        FILE *file = fopen(filename, "a+");
+        if(file)
+        {
+            fprintf(file, "%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
+            fflush(file);
+            fclose(file);
+        }
+        else
+        {
+            #ifdef DEBUG
+            perror("Could not open file ");
+            #endif
+        }   
+    }
+}
 
 /*
- Function to process a received message
+ Include the reporting and process implementation
+*/
+#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
+int processCount = 0;
+char *processReportToSend; // 	For "mem <pid>" request report
+char *allProcessesReportToSend; // For "mem" request report
+
+// Enum for UniqueTraverse()
+enum TraverseType 
+{
+	MEM,
+	MEMKILL
+}TraverseType;
+
+// Variables for "memkill" type
+struct sysinfo {
+           long uptime;             /* Seconds since boot */
+           unsigned long loads[3];  /* 1, 5, and 15 minute load averages */
+           unsigned long totalram;  /* Total usable main memory size */
+           unsigned long freeram;   /* Available memory size */
+           unsigned long sharedram; /* Amount of shared memory */
+           unsigned long bufferram; /* Memory used by buffers */
+           unsigned long totalswap; /* Total swap space size */
+           unsigned long freeswap;  /* swap space still available */
+           unsigned short procs;    /* Number of current processes */
+           unsigned long totalhigh; /* Total high memory size */
+           unsigned long freehigh;  /* Available high memory size */
+           unsigned int mem_unit;   /* Memory unit size in bytes */
+           char _f[20-2*sizeof(long)-sizeof(int)]; /* Padding to 64 bytes */
+       };
+float percent;
+unsigned long avail_mem;
+
+// The struct for a process' info
+typedef struct info_list info_t;
+struct info_list {
+	int numArgs;
+    char *filename;
+    char **args;
+};
+
+// The process linked list struct
+typedef struct process_list process_t;
+struct process_list {     
+    process_t *next;  
+    pid_t pid;
+    char current_time[20]; // YYYY-mm-dd HH:mm:ss
+    int bytes_of_mem;
+    info_t *info;
+};
+
+// Handles for the linked list
+process_t *start;
+process_t *end;
+
+/****
+ * Check if we have already recorded the info for this pid.
+ * 
+ * arguments:
+ *    pid: the identifier for the process we want to find
+ * return:
+ * 	  The found info struct otherwise NULL
+*/
+info_t* GetExistingInfo(pid_t pid)
+{
+	process_t *process = start;
+	while(process != NULL)
+	{
+		if(process->pid == pid)
+		{
+			if(process->info != NULL)
+				return process->info;
+		}
+		process = process->next;
+	}
+	return NULL;
+}
+
+/****
+ * This function sets the data for a new process and once every second
+ * uses proc to retrieve the memory usage for a given process ID.
+ * 
+ * arguments:
+ *    pid: the identifier for the process we want to find
+ *    name: the filename for this process
+ *    numArgs: number of additional arguments
+ *    **argv: the additional argument strings
+ * return:
+ * 	  The found info struct otherwise NULL
+*/
+process_t* FetchInfo(pid_t pid, char *name, int numArgs, char **argv)
+{   
+    // Add data to the entry
+    process_t *new = (process_t *) calloc(1, sizeof(process_t));
+    
+    if(new == NULL) {  
+        perror("Failed to allocate space for new process in FetchInfo()\n");
+        exit(0); 
+    } else {
+		new->pid = pid;
+		
+		// Get the current time
+		time_t t = time(NULL);
+		struct tm tm = *localtime(&t);
+		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+		
+		// Fetch the memory usage for this pid
+		char procFile[32];
+		sprintf(procFile, "/proc/%d/maps", pid);
+		
+        char *line = NULL;
+        size_t len = 0;
+        ssize_t read;
+        
+        FILE *file = fopen(procFile, "r");
+
+        if(file != NULL)
+        {
+
+            while ((read = getline(&line, &len, file)) != -1)
+            {
+                long long unsigned int min = 0, max = 0, offset = 0;
+                int dev_major = 0, dev_minor = 0;
+                long long unsigned int inode = -1;
+                char perms[32];
+                char test[100];
+
+                int val = sscanf(line,"%Lx-%Lx %31s %Lx %x:%x %Lu %s\n", &min, &max, perms, &offset, &dev_major, &dev_minor, &inode, test);
+
+                static  int count = 0;
+                count++;
+                // printf("[%d]: %s\n", count, line);
+
+                if(val == 7)
+                {   
+                    if (inode == 0)
+						new->bytes_of_mem += max - min;
+                }
+            }
+            free(line);
+            fclose(file);
+        }
+        
+        // Store the filename and arguments once
+        info_t *existingInfo = GetExistingInfo(pid);
+        if(existingInfo == NULL)
+        {
+			info_t *info = (info_t *) calloc(1, sizeof(info_t));
+			info->numArgs = numArgs;
+			info->filename = name;
+			info->args = malloc(numArgs * sizeof(char*));
+			if(info->args == NULL)
+			{
+				perror("Failed to malloc new->args in FetchInfo()");
+				exit(0);
+			}
+			
+			if (numArgs != 0)
+			{
+				for (int i = 0; i < numArgs; i++)
+				{
+					info->args[i] = malloc(sizeof(char) * strlen(argv[i]));
+					
+					if(info->args[i] == NULL)
+					{
+						perror("Failed to malloc new->args[i] in FetchInfo()");
+						exit(0);
+					}
+						
+					strcpy(info->args[i], argv[i]);
+				}
+			}
+			new->info = info;
+		}
+		else 
+		{
+			new->info = existingInfo;
+		}
+        
+        // Set the next pointer
+        new->next = NULL;         
+	}
+	// We don't want to include process with 0 memory usage (after a SIGTERM)
+	if(new->bytes_of_mem == 0) {
+		return NULL;
+	} else {
+		return new;
+	}
+}
+
+/****
+ * This function adds a new process struct to the linked list.
+ * 
+ * arguments:
+ *    new: the result of FetchInfo, a new process to add
+*/
+void AppendToProcessList(process_t *new)
+{
+	// Avoid adding entries with 0 bytes of memory usage
+	if (new != NULL) {
+		pthread_mutex_lock(&lock);
+		// If no items in linked list we add to front
+		if(start == NULL) {
+			start = new;
+		// If there are items then add to the rear
+		} else {
+			end->next = new;
+		}
+		end = new;
+		printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
+		pthread_mutex_unlock(&lock);
+	}
+}
+
+/****
+ * Requested memory information using "mem <pid>" command.
+ * Inspired by https://www.geeksforgeeks.org/print-reverse-of-a-linked-list-without-actually-reversing/
+ * 
+ * arguments:
+ *    pid: The identifier of the process specified in "mem <pid>"
+ *    process: the process struct for this recursion iteration
+*/
+void ProcessReport(int pid, process_t *process)
+{ 
+    if (process == NULL) 
+       return; 
+  
+	// Use recursion to traverse in chronological order
+    ProcessReport(pid, process->next); 
+  
+    // This will print front last and end first
+    if (process->pid == pid)
+    {
+		char *row;
+		asprintf(&row, "%s %d", process->current_time, process->bytes_of_mem);
+		if (processReportToSend == NULL)
+		{
+			asprintf(&processReportToSend, "%s", row);
+		}
+		else
+		{
+			char *temp;
+			asprintf(&temp, "%s\n%s", row, processReportToSend);
+			asprintf(&processReportToSend, "%s", temp);
+		}
+	}
+}
+
+/****
+ * This function serves the "mem" and "memkill" requests with a traversal of only unique pids.
+ * It either creates a report of the latest memory usage of all running processes,
+ * or sends a SIGKILL signal respectively.
+ * 
+ * arguments:
+ *    type: Either MEM or MEMKILL
+*/
+void UniqueTraverse(enum TraverseType type)
+{
+	pid_t foundProcesses[processCount];
+	memset(foundProcesses, '0', sizeof(foundProcesses)); // Must reset the found array
+	int foundCount = 0;
+    free(allProcessesReportToSend);
+	allProcessesReportToSend = NULL; // Must reset the report string
+
+	process_t *process = start;
+	while(process != NULL)
+	{
+		pid_t foundPID = process->pid;
+		bool seen = false;
+		for (int i = 0; i < processCount; i++)
+		{
+			if (foundPID == foundProcesses[i])
+			{
+				seen = true;
+			}
+		}
+		if (!seen)
+		{
+			foundProcesses[foundCount] = foundPID;
+			foundCount++;
+			switch(type){
+				case MEM:
+				{
+					char *row;
+					asprintf(&row, "%d %d %s", foundPID, process->bytes_of_mem, process->info->filename);
+					if (process->info->numArgs != 0)
+					{
+						for (int i = 0; i < process->info->numArgs; i++)
+						{	
+							char *temp;
+							asprintf(&temp, "%s %s", row, process->info->args[i]);
+							asprintf(&row, "%s", temp);
+						}
+					}
+					
+					if (allProcessesReportToSend == NULL)
+					{
+						asprintf(&allProcessesReportToSend, "%s", row);
+					}
+					else
+					{
+						char *temp;
+						asprintf(&temp, "%s\n%s", allProcessesReportToSend, row);
+						asprintf(&allProcessesReportToSend, "%s", temp);
+					}
+					break;
+				}
+				case MEMKILL:
+				{
+					if(((process->bytes_of_mem / (float)avail_mem) * 100) >= percent)
+					{
+						kill(foundPID, SIGKILL);
+						lprintf("sent SIGKILL to %d", foundPID);
+					}
+					break;
+				}
+				default:
+				{
+					perror("Reached default statement in UniqueTraverse()");
+					break;
+				}
+			} // End of switch
+		}
+		
+		process = process-> next;
+		
+	} // End of while loop
+}
+
+/****
+ * Remove a process from the history when it's terminated or finished.
+ * 
+ * arguments:
+ *    pid: The process identifier to remove from the linked list
+*/
+void RemoveFromList(pid_t pid)
+{
+    process_t *temp = start, *prev;
+ 
+    // If start is the pid or multiple occurences in a row
+    while (temp != NULL && temp->pid == pid) 
+    {
+        start = temp->next;
+        free(temp); 
+        temp = start;
+    }
+ 
+    // Delete occurrences other than head
+    while (temp != NULL) 
+    {
+        // Search for the key to be deleted, keep track of
+        // the previous node as we need to change
+        while (temp != NULL && temp->pid != pid) 
+        {
+            prev = temp;
+            temp = temp->next;
+        }
+ 
+        // If key was not present in linked list
+        if (temp == NULL)
+            return;
+ 
+        // Unlink the node from linked list
+        prev->next = temp->next;
+ 
+        free(temp); // Free memory
+ 
+        // Update Temp for next iteration of outer loop
+        temp = prev->next;
+    }
+    processCount--;
+}
+
+/****
+ * Function to delete / free the linked list when terminating.
+*/
+void CleanupProcessList()
+{
+	process_t *ptr = start;
+	process_t *temp;
+	while(ptr != NULL)
+	{
+		temp=ptr->next;
+		free(ptr);
+		ptr = temp;
+	}
+}
+
+/****
+ * Process the received message from Controller.
+ * 
+ * arguments:
+ *    fd: the socket we're receiving on
+ * return:
+ *    NULL if not enough memory for message, "" if unable to allocate memory otherwise return the string request
+ * 
 */
 char *recv_msg(int fd)
 {
@@ -96,11 +537,13 @@ char *recv_msg(int fd)
 }
 
 /****
- * Creates a Socket then attempts to bind an IPv4 Address to it
+ * Creates a Socket then attempts to bind an IPv4 Address to it.
  * 
  * arguments:
- *  outSocket: the integer that will hold the "file descriptor"/ID of the newly created Socket
- *  port: The port to listen on
+ *    outSocket: the integer that will hold the "file descriptor"/ID of the newly created Socket
+ *    port: the port to listen on
+ * return:
+ *    true if bind success, otherwise false if failed to create socket
  * 
 */
 bool init(int *outSocket, int port)
@@ -134,278 +577,18 @@ bool init(int *outSocket, int port)
     }
     return false;
 }
-// This is a bit of a hack, but essentially
-// _lprintf had a previous implementation
-// that did not allow to output to a specific file
-// so, to avoid ugly code and having to change
-// a bunch of things, I've instead just made this macro
-// that allows the previous call to _lprintf to work just fine
-// but now it also accepts a file name at the beginning.
-#define lprintf(...) _lprintf(NULL, __VA_ARGS__)
-// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
-void _lprintf(char *filename, const char *format, ...)
-{
-    char buffer[512] = "";  
-    va_list args;
-    va_start(args,format);
-    vsnprintf(buffer, 512, format, args);
-    va_end(args);   
-    
-    time_t t = time(NULL);
-    struct tm tm = *localtime(&t);
-    
-    if(filename == NULL)
-    {
-        printf("%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
-    }
-    else
-    {
-        FILE *file = fopen(filename, "a+");
-        if(file)
-        {
-            fprintf(file, "%d-%02d-%02d %02d:%02d:%02d - %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, buffer);
-            fflush(file);
-            fclose(file);
-        }
-        else
-        {
-            #ifdef DEBUG
-            perror("Could not open file ");
-            #endif
-        }   
-    }
-}
 
-//
-// Following to be moved into include files
-//
-typedef struct info_list info_t;
-struct info_list {
-	int numArgs;
-    char *filename;
-    char **args;
-};
-
-typedef struct process_list process_t;
-struct process_list {     
-    process_t *next;  
-    pid_t pid;
-    char current_time[20]; // YYYY-mm-dd HH:mm:ss
-    int bytes_of_mem;
-    info_t *info;
-};
-
-process_t *start;
-process_t *end;
-
-/*
- Check if we have already recorded the info for this pid
-*/
-info_t* GetExistingInfo(pid_t pid)
-{
-	process_t *process = start;
-	while(process != NULL)
-	{
-		if(process->pid == pid)
-		{
-			if(process->info != NULL)
-				return process->info;
-		}
-		process = process->next;
-	}
-	return NULL;
-}
-
-/*
- This function sets the data for a new process and once every second
- uses proc to retrieve the memory usage for a given process ID
-*/
-process_t* FetchInfo(pid_t pid, char *process, int numArgs, char **argv)
-{   
-    // Add data to the entry
-    process_t *new = (process_t *) calloc(1, sizeof(process_t));
-    
-    if(new == NULL) {  
-        perror("Failed to allocate space for new process in FetchInfo()\n");
-        exit(0); 
-    } else {
-		new->pid = pid;
-		
-		// Get the current time
-		time_t t = time(NULL);
-		struct tm tm = *localtime(&t);
-		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-		
-		// Fetch the memory usage for this pid
-		char procFile[32];
-        printf("PID: %d\n", pid);
-		sprintf(procFile, "/proc/%d/maps", pid);
-
-        printf("FILE: %s\n", procFile);
-		
-        char *line = NULL;
-        size_t len = 0;
-        ssize_t read;
-        
-        FILE *file = fopen(procFile, "r");
-
-        if(file != NULL)
-        {
-
-            while ((read = getline(&line, &len, file)) != -1)
-            {
-                long long unsigned int min = 0, max = 0, offset = 0;
-                int dev_major = 0, dev_minor = 0;
-                long long unsigned int inode = -1;
-                char perms[32];
-                char test[100];
-
-                int val = sscanf(line,"%Lx-%Lx %31s %Lx %x:%x %Lu %s\n", &min, &max, perms, &offset, &dev_major, &dev_minor, &inode, test);
-
-                static  int count = 0;
-                count++;
-                // printf("[%d]: %s\n", count, line);
-
-                if(val == 7)
-                {   
-                    if (inode == 0)
-						new->bytes_of_mem += max - min;
-                }
-            }
-            free(line);
-            fclose(file);
-        }
-        
-        // Store the filename and arguments once
-        info_t *existingInfo = GetExistingInfo(pid);
-        if(existingInfo == NULL)
-        {
-			info_t *info = (info_t *) calloc(1, sizeof(info_t));
-			info->numArgs = numArgs;
-			info->filename = process;
-			info->args = malloc(numArgs * sizeof(char*));
-			if(info->args == NULL)
-			{
-				perror("Failed to malloc new->args in FetchInfo()");
-				exit(0);
-			}
-			
-			if (numArgs != 0)
-			{
-				for (int i = 0; i < numArgs; i++)
-				{
-					info->args[i] = malloc(sizeof(char) * strlen(argv[i]));
-					
-					if(info->args[i] == NULL)
-					{
-						perror("Failed to malloc new->args[i] in FetchInfo()");
-						exit(0);
-					}
-						
-					strcpy(info->args[i], argv[i]);
-				}
-			}
-			new->info = info;
-		}
-		else 
-		{
-			new->info = existingInfo;
-		}
-        
-        // Set the next pointer
-        new->next = NULL;         
-	}
-	// We don't want to include process with 0 memory usage (after a SIGTERM)
-	if(new->bytes_of_mem == 0) {
-		return NULL;
-	} else {
-		return new;
-	}
-}
-
-/*
- This function adds a new process struct to the linked list
-*/ 
-void AppendToProcessList(process_t *new)
-{
-	// Avoid adding entries with 0 bytes of memory usage
-	if (new != NULL) {
-		pthread_mutex_lock(&lock);
-		// If no items in linked list we add to front
-		if(start == NULL) {
-			start = new;
-		// If there are items then add to the rear
-		} else {
-			end->next = new;
-		}
-		end = new;
-		printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
-		pthread_mutex_unlock(&lock);
-	}
-}
-
-/*
- Function to delete the linked list when terminating
-*/
-void CleanupProcessList()
-{
-	process_t *ptr = start;
-	process_t *temp;
-	while(ptr != NULL)
-	{
-		temp=ptr->next;
-		free(ptr);
-		ptr = temp;
-	}
-}
-
-// END OF TO INCLUDE IN HEADER FILE ////
-
-
-/*
- Remove a process from the history when it's terminated
-*/
-void RemoveFromList(pid_t pid)
-{
-    process_t *temp = start, *prev;
- 
-    // If start is the pid or multiple occurences in a row
-    while (temp != NULL && temp->pid == pid) 
-    {
-        start = temp->next;
-        free(temp); 
-        temp = start;
-    }
- 
-    // Delete occurrences other than head
-    while (temp != NULL) 
-    {
-        // Search for the key to be deleted, keep track of
-        // the previous node as we need to change
-        while (temp != NULL && temp->pid != pid) 
-        {
-            prev = temp;
-            temp = temp->next;
-        }
- 
-        // If key was not present in linked list
-        if (temp == NULL)
-            return;
- 
-        // Unlink the node from linked list
-        prev->next = temp->next;
- 
-        free(temp); // Free memory
- 
-        // Update Temp for next iteration of outer loop
-        temp = prev->next;
-    }
-    processCount--;
-}
 
 /****
- * Executes a process
- * return: The Process ID
+ * Executes a process.
+ * 
+ * arguments:
+ *    executionString: the request string
+ *    outVal: used to hold the resulting status
+ *    outFileName: the filename for "-o" if specified
+ *    logFileName: the filename for "-log" if specified
+ * return:
+ *    The Process ID
  * 
 */
 int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName)
@@ -425,14 +608,13 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             break;
     }
     int len = strlen(executionString); // Length of the entire execution string
-    char *process = calloc(lenOfTarget + 1, sizeof(char)); // the name of the file to be executed, +1 for null terminator
+    char *process = calloc(lenOfTarget + 1, sizeof(char)); // The name of the file to be executed, +1 for null terminator
     strncpy(process, executionString, lenOfTarget);
     process[lenOfTarget + 1] = '\0';
     char **argv = NULL; // The arguments that were passed
     int numArgs = 0;
-    // Make sure that there are arguments passed as well
-    // if len - lenOfTarget == 0 then it means that no arguments
-    // were passed
+    // Make sure that there are arguments passed as well,
+    // if len - lenOfTarget == 0 then it means that no arguments were passed
     if(len - lenOfTarget > 0)
     {
         // Start constructing argv
@@ -464,8 +646,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     // Allocate space for the argument
                     argv[numArgs - 1] = calloc(strLen, sizeof(char));
                     // Place the argument into the newly allocated space
-                    strncpy(argv[numArgs - 1], executionString + beginIndex, strLen);    
-                    // argv[numArgs - 1][strLen - 1] = '\0';              
+                    strncpy(argv[numArgs - 1], executionString + beginIndex, strLen);            
                 }
                 else
                 {
@@ -494,8 +675,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
         lprintf("ARG[%d]: %s\n", i, argv[i]);
     }
     
-    // Create a new child process that will be "swapped" with
-    // the target process
+    // Create a new child process that will be "swapped" with the target process
     pid_t childPID = fork();
 	
     if(childPID != -1)
@@ -524,7 +704,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 
             }
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
-            printf("PROCESS: %s\n", process);
             if(execv(process, argv) == -1)
             {        
                 perror("execv ");
@@ -583,7 +762,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             
             *outVal = status;
 
-            // free process and argv in parent
+            // Free process and argv in parent
             free(process);
             for(int i = 0; i < numArgs; i++)
                 free(argv[i]);
@@ -611,7 +790,13 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
     return -1;
 }
 
-
+/****
+ * This function does the file request processing.
+ * 
+ * arguments:
+ *    request: the string request as per recv_msg
+ * 
+*/
 void HandleFile(char *request)
 {
     int status;
@@ -706,153 +891,14 @@ void HandleFile(char *request)
     free(outFileName);
 }
 
-// Numeric validation from https://rosettacode.org/wiki/Determine_if_a_string_is_numeric#C
-int IsNumber(const char * s)
-{
-    if (s == NULL || *s == '\0' || isspace(*s))
-        return 0;
-    char * p;
-    strtod (s, &p);
-    return *p == '\0';
-}
-
-/* 
- Requested memory information using "mem <pid>" command
- Inspired by https://www.geeksforgeeks.org/print-reverse-of-a-linked-list-without-actually-reversing/
+/****
+ * This function deals with a connection and processes the request inside.
+ * It processes "mem", "memkill" and file requests
+ * 
+ * arguments:
+ *    socket: the connection from Controller
+ * 
 */
-char *processReportToSend;
-void ProcessReport(int pid, process_t *process)
-{ 
-    if (process == NULL) 
-       return; 
-  
-	// Use recursion to traverse in chronological order
-    ProcessReport(pid, process->next); 
-  
-    // This will print front last and end first
-    if (process->pid == pid)
-    {
-		char *row;
-		asprintf(&row, "%s %d", process->current_time, process->bytes_of_mem);
-		if (processReportToSend == NULL)
-		{
-			asprintf(&processReportToSend, "%s", row);
-		}
-		else
-		{
-			char *temp;
-			asprintf(&temp, "%s\n%s", row, processReportToSend);
-			asprintf(&processReportToSend, "%s", temp);
-		}
-	}
-}
-
-// Enum for UniqueTraverse()
-enum TraverseType 
-{
-	MEM,
-	MEMKILL
-}TraverseType;
-
-char *allProcessesReportToSend; // For "mem" type
-
-// Variables for "memkill" type
-struct sysinfo {
-           long uptime;             /* Seconds since boot */
-           unsigned long loads[3];  /* 1, 5, and 15 minute load averages */
-           unsigned long totalram;  /* Total usable main memory size */
-           unsigned long freeram;   /* Available memory size */
-           unsigned long sharedram; /* Amount of shared memory */
-           unsigned long bufferram; /* Memory used by buffers */
-           unsigned long totalswap; /* Total swap space size */
-           unsigned long freeswap;  /* swap space still available */
-           unsigned short procs;    /* Number of current processes */
-           unsigned long totalhigh; /* Total high memory size */
-           unsigned long freehigh;  /* Available high memory size */
-           unsigned int mem_unit;   /* Memory unit size in bytes */
-           char _f[20-2*sizeof(long)-sizeof(int)]; /* Padding to 64 bytes */
-       };
-float percent;
-unsigned long avail_mem;
-
-/*
- This function serves the "mem" and "memkill" requests with a traversal of only unique pids
-*/
-void UniqueTraverse(enum TraverseType type)
-{
-	pid_t foundProcesses[processCount];
-	memset(foundProcesses, '0', sizeof(foundProcesses)); // Must reset the found array
-	int foundCount = 0;
-    free(allProcessesReportToSend);
-	allProcessesReportToSend = NULL; // Must reset the report string
-
-	process_t *process = start;
-	while(process != NULL)
-	{
-		pid_t foundPID = process->pid;
-		bool seen = false;
-		for (int i = 0; i < processCount; i++)
-		{
-			if (foundPID == foundProcesses[i])
-			{
-				seen = true;
-			}
-		}
-		if (!seen)
-		{
-			foundProcesses[foundCount] = foundPID;
-			foundCount++;
-			switch(type){
-				case MEM:
-				{
-					char *row;
-					asprintf(&row, "%d %d %s", foundPID, process->bytes_of_mem, process->info->filename);
-					if (process->info->numArgs != 0)
-					{
-						for (int i = 0; i < process->info->numArgs; i++)
-						{	
-							char *temp;
-							asprintf(&temp, "%s %s", row, process->info->args[i]);
-							asprintf(&row, "%s", temp);
-						}
-					}
-					
-					if (allProcessesReportToSend == NULL)
-					{
-						asprintf(&allProcessesReportToSend, "%s", row);
-					}
-					else
-					{
-						char *temp;
-						asprintf(&temp, "%s\n%s", allProcessesReportToSend, row);
-						asprintf(&allProcessesReportToSend, "%s", temp);
-					}
-					break;
-				}
-				case MEMKILL:
-				{
-					if(((process->bytes_of_mem / (float)avail_mem) * 100) >= percent)
-					{
-						kill(foundPID, SIGKILL);
-						lprintf("sent SIGKILL to %d", foundPID);
-					}
-					break;
-				}
-				default:
-				{
-					perror("Reached default statement in UniqueTraverse()");
-					break;
-				}
-			} // End of switch
-		}
-		
-		process = process-> next;
-		
-	} // End of while loop
-}
-
-
-
 void HandleConnection(int socket)
 {
     // Receive the message from client
@@ -974,10 +1020,11 @@ void HandleConnection(int socket)
     free(request);
 }
 
-/*
- Function threads will execute
+/****
+ * Function that each thread will run.
+ * 
 */
-void HelperThreadsFunc(void *data)
+void HelperThreadsFunc()
 {
 	while (!terminateThreads) {
 
@@ -1011,8 +1058,9 @@ void HelperThreadsFunc(void *data)
 	} // End terminateThreads while loop
 }
 
-/*
- Create the helper threads
+/****
+ * Create the threads in the threadpool.
+ * 
 */
 void InitThreads()
 {
@@ -1021,8 +1069,9 @@ void InitThreads()
 	}
 }
 
-/*
- Helper thread cleanup
+/****
+ * Helper function for threadpool cleanup.
+ * 
 */
 void CleanupThreads()
 {
@@ -1035,72 +1084,35 @@ void CleanupThreads()
     for (int i = 0; i < THREAD_POOL_SIZE; i++) {
 		pthread_join(threads[i], NULL);
 	}
-    // pthread_join(terminationThread, NULL);
 
 	pthread_mutex_destroy(&lock);
 }
 
-#include <sys/time.h>
-// void TerminationThreadFunction()
-// {
+/****
+ *  Numeric validation from https://rosettacode.org/wiki/Determine_if_a_string_is_numeric#C
+ * 
+ * arguments:
+ *    s: The string input to check
+*/
+int IsNumber(const char * s)
+{
+    if (s == NULL || *s == '\0' || isspace(*s))
+        return 0;
+    char * p;
+    strtod (s, &p);
+    return *p == '\0';
+}
 
-//     while(!terminateThreads)
-//     {
-
-//         pthread_mutex_lock(&processListLock);
-//         // Check if any process has expired
-//         processNode *tempNode = processHead;
-//         pthread_mutex_unlock(&processListLock);
-
-
-//         // lprintf("BEFORE-THREAD");
-//         struct timeval t1, t2;
-//         double elapsedTime;
-
-//         while(tempNode != NULL)
-//         {
-
-//             // start timer
-//             gettimeofday(&t1, NULL);
-
-//             if(process_expired(tempNode->process))
-//             {
-//                 pid_t pid = tempNode->process->processID;
-
-//                 if(!tempNode->process->attemptedToKill)
-//                     lprintf("sent SIGTERM to %d", pid);
-//                 else
-//                     lprintf("sent SIGKILL to %d", pid);
-
-//                 process_terminate(tempNode->process);
-               
-//             }
-//             else 
-//             {
-//                 // printf("ELSE CALLED\n");
-//             }
-//             tempNode = tempNode->next;
-
-//             // stop timer
-//             gettimeofday(&t2, NULL);
-
-//             // compute and print the elapsed time in millisec
-//             elapsedTime = (t2.tv_sec - t1.tv_sec) * 1000.0;      // sec to ms
-//             elapsedTime += (t2.tv_usec - t1.tv_usec) / 1000.0;   // us to ms
-//             // printf("%f ms.\n", elapsedTime);
-//         }
-
-//         // lprintf("AFTER-THREAD");
-
-
-//         sleep(1);
-//     }
-// }
-
-bool runServer = true;
+bool runServer = true; // Used to keep the server alive
 int serverSocket; // The ID of the Socket
 
-void handle_sigint(int sigint)
+/****
+ * The function for shutting down the Overseer.
+ * 
+ * arguments:
+ *    sigint: the type of signal
+*/
+void HandleSIGINT(int sigint)
 {
     // Clean up
     runServer = false;
@@ -1115,8 +1127,14 @@ void handle_sigint(int sigint)
     exit(0);
 }
 
-/*
- Entry point of the Overseer program
+/****
+ * The entry point of the Overseer program.
+ * 
+ * arguments:
+ *    argc: number of arguments passed in should always be 2
+ *    **argv: the list of arguments (overseer, port)
+ * return:
+ *    0 if failed or 1 for success
 */
 int main(int argc, char **argv)
 {	
@@ -1138,7 +1156,7 @@ int main(int argc, char **argv)
 	}
 	
     // Handle SIGINT
-    signal(SIGINT, handle_sigint); 
+    signal(SIGINT, HandleSIGINT); 
 
 	// Create the thread pool
 	InitThreads();
@@ -1146,13 +1164,6 @@ int main(int argc, char **argv)
     // Set up the Socket
     if(init(&serverSocket, port))
     {
-
-        // Init process list
-        // process_list_init();
-
-        // Create termination thread
-        // pthread_create(&terminationThread, NULL, TerminationThreadFunction, NULL);
-
         // Everything went well and we have a socket that has an IP and port assigned to it
         // Time to listen to the socket and accept any incoming connections
         
@@ -1181,12 +1192,6 @@ int main(int argc, char **argv)
                     pthread_cond_signal(&conditional);
                     
                     pthread_mutex_unlock(&lock);
-                    
-                    // Remove job from queue
-                    // char *display;
-                    // asprintf(&display, dequeue());
-                    // lprintf("%s was dequeued", display);
-                    // free(display);
                 }
                 else
                 {
@@ -1194,11 +1199,11 @@ int main(int argc, char **argv)
                     perror("Could not accept incoming connection");
                 }
             } // End of runserver while loop
+            
             // Tidy up
             CleanupThreads(); // Wait for threads to complete before we terminate
             CleanupProcessList(); // Delete the process linked list
-            // process_list_cleanup();
-            close(serverSocket);
+            close(serverSocket); // Close the communication socket
         }
         else
         {
