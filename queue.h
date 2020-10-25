@@ -15,7 +15,7 @@ struct node {
 node_t *front;
 node_t *rear;
 
-void enqueue(int socket, struct sockaddr_in clientaddr);
-int dequeue(struct sockaddr_in *clientaddr);
+void Enqueue(int socket, struct sockaddr_in clientaddr);
+int Dequeue(struct sockaddr_in *clientaddr);
 
 #endif

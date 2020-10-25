@@ -12,7 +12,6 @@
 // When the user enters an invalid command or --help we display the usage string
 #define USAGE_STRING "Usage: controller <address> <port> {[-o out_file] [-log log_file] [-t seconds] <file> [arg...] | mem [pid] | memkill <percent>}\n"
 
-
 /****
  * This function is used in IP address validation by TutorialsPoint.
  * 
@@ -314,7 +313,7 @@ int main(int argc, char **argv)
 		}
 		else
 		{
-			fprintf(stderr, "Provided IP or Port is invalid\n");
+			fprintf(stderr, "Could not connect to overseer at %s %s\n", argv[1], argv[2]);
 			return 0;
 		}
 	}

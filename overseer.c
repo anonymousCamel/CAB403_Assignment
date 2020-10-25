@@ -12,20 +12,16 @@
 
 #include <sys/shm.h>
 #include <sys/wait.h>
-
-#include <fcntl.h> //open
-
 #include <stdarg.h>
-
-#include <time.h> // Used to print the date and time
-#include <arpa/inet.h>  // Used to extract client IP address
-
 #include <sys/file.h>
+#include <math.h>
 
+#include <fcntl.h> // Open
+#include <time.h> // Used to print the date and time
+
+// Include the connection implementation
+#include <arpa/inet.h>  // Used to extract client IP address
 #define MAX_WAITING_CONNECTIONS 10
-
-#define DEBUG
-
 
 // Include the linked list queue implementation and POSIX threads
 #include <pthread.h>
@@ -36,17 +32,119 @@ pthread_t threads[THREAD_POOL_SIZE];
 bool terminateThreads = false;
 #include "queue.h"
 
-// This is a bit of a hack, but essentially
-// _lprintf had a previous implementation
-// that did not allow to output to a specific file
-// so, to avoid ugly code and having to change
-// a bunch of things, I've instead just made this macro
-// that allows the previous call to _lprintf to work just fine
-// but now it also accepts a file name at the beginning.
+// Include the processes implementation
+#define DEFAULT_TTL 10 // The maximum amount of time (seconds) a process is allowed to run for
+#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
+int processCount = 0;
+char *processReportToSend; // 	For "mem <pid>" request report
+char *allProcessesReportToSend; // For "mem" request report
+
+/****
+ * Process the received message from Controller.
+ * 
+ * arguments:
+ *    fd: the socket we're receiving on
+ * return:
+ *    NULL if not enough memory for message, "" if unable to allocate memory otherwise return the string request
+ * 
+*/
+char *recv_msg(int fd)
+{
+    const int maxAlloc = 1000;
+
+    char *buffer = calloc(sizeof(char), maxAlloc);
+
+    if(buffer != NULL)
+    {
+        int received = 0;
+        int totalBytes = 0;
+
+        char *tempBuffer = calloc(sizeof(char), maxAlloc);
+
+        if(tempBuffer != NULL)
+        {
+            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_DONTWAIT)) > 0)
+            {
+                // If the incoming request is larger than our buffer
+                // resize the buffer to accomidate the larger request
+                if(received < totalBytes + received)
+                {
+                    buffer = realloc(buffer, totalBytes + received + 1);
+
+                    if(buffer == NULL)
+                    {
+                        perror("Could not allocate enough memory for message");
+                        free(tempBuffer);
+                        return NULL;
+                    }
+                }
+
+                strcat(buffer, tempBuffer);
+
+                totalBytes += received;
+
+                // Empty temp buffer for next round
+                tempBuffer = memset(tempBuffer, 0, maxAlloc);
+            }
+            free(tempBuffer);
+        }
+    }
+    else
+    {
+        perror("Unable to allocate memory to receive message");
+        return "";
+    }
+
+    return buffer;
+}
+/****
+ * Creates a Socket then attempts to bind an IPv4 Address to it.
+ * 
+ * arguments:
+ *    outSocket: the integer that will hold the "file descriptor"/ID of the newly created Socket
+ *    port: the port to listen on
+ * return:
+ *    true if bind success, otherwise false if failed to create socket
+ * 
+*/
+bool init(int *outSocket, int port)
+{
+    // Create socket
+    *outSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if(*outSocket != -1)
+    {
+        // Socket created successfully
+        // Allow the forcing of specified IP and Port to be used
+        int option = true;
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, &option, 1);
+        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, &option, 1);
+        
+        // Give socket IPv4 Address
+        // a. Create IPv4 "definition"
+        struct sockaddr_in addr = {0};
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+        // b. Assign to Socket by "binding"
+        if (bind(*outSocket, (struct sockaddr *)&addr, sizeof(addr)) != -1) 
+        {
+            return true;
+        }
+        else perror("Could not bind IP to Socket: ");
+    }
+    else
+    {
+        // Server failed to create socket
+        perror("Failed to create socket: ");
+    }
+    return false;
+}
+
 /****
  * _lprintf had a previous implementation that did not allow to output to a specific file,
  * so, to avoid ugly code and having to change a bunch of things, I've instead just made this macro
  * that allows the previous call to _lprintf to work just fine but now it also accepts a file name at the beginning.
+ * Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
  * 
  * arguments:
  *    filename: to write to
@@ -54,7 +152,6 @@ bool terminateThreads = false;
  * 
 */
 #define lprintf(...) _lprintf(NULL, __VA_ARGS__)
-// Modified from: https://stackoverflow.com/questions/11564187/modifying-printf
 void _lprintf(char *filename, const char *format, ...)
 {
     char buffer[512] = "";  
@@ -81,20 +178,10 @@ void _lprintf(char *filename, const char *format, ...)
         }
         else
         {
-            #ifdef DEBUG
             perror("Could not open file ");
-            #endif
         }   
     }
 }
-
-/*
- Include the reporting and process implementation
-*/
-#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
-int processCount = 0;
-char *processReportToSend; // 	For "mem <pid>" request report
-char *allProcessesReportToSend; // For "mem" request report
 
 // Enum for UniqueTraverse()
 enum TraverseType 
@@ -155,6 +242,8 @@ process_t *end;
 info_t* GetExistingInfo(pid_t pid)
 {
 	process_t *process = start;
+	
+	// Loop through and look for this pid and return it's info
 	while(process != NULL)
 	{
 		if(process->pid == pid)
@@ -220,7 +309,6 @@ process_t* FetchInfo(pid_t pid, char *name, int numArgs, char **argv)
 
                 static  int count = 0;
                 count++;
-                // printf("[%d]: %s\n", count, line);
 
                 if(val == 7)
                 {   
@@ -298,7 +386,6 @@ void AppendToProcessList(process_t *new)
 			end->next = new;
 		}
 		end = new;
-		printf("ADDED TO LIST: %d <%s> %d Bytes, %f KB, %f MB\n", new->pid, new->current_time, new->bytes_of_mem, (float)new->bytes_of_mem / 1000, (float)new->bytes_of_mem / 1e6);
 		pthread_mutex_unlock(&lock);
 	}
 }
@@ -350,8 +437,6 @@ void UniqueTraverse(enum TraverseType type)
 	pid_t foundProcesses[processCount];
 	memset(foundProcesses, '0', sizeof(foundProcesses)); // Must reset the found array
 	int foundCount = 0;
-    free(allProcessesReportToSend);
-	allProcessesReportToSend = NULL; // Must reset the report string
 
 	process_t *process = start;
 	while(process != NULL)
@@ -469,6 +554,8 @@ void CleanupProcessList()
 {
 	process_t *ptr = start;
 	process_t *temp;
+	
+	// Loop through processes and free each
 	while(ptr != NULL)
 	{
 		temp=ptr->next;
@@ -476,108 +563,6 @@ void CleanupProcessList()
 		ptr = temp;
 	}
 }
-
-/****
- * Process the received message from Controller.
- * 
- * arguments:
- *    fd: the socket we're receiving on
- * return:
- *    NULL if not enough memory for message, "" if unable to allocate memory otherwise return the string request
- * 
-*/
-char *recv_msg(int fd)
-{
-    const int maxAlloc = 1000;
-
-    char *buffer = calloc(sizeof(char), maxAlloc);
-
-    if(buffer != NULL)
-    {
-        int received = 0;
-        int totalBytes = 0;
-
-        char *tempBuffer = calloc(sizeof(char), maxAlloc);
-
-        if(tempBuffer != NULL)
-        {
-            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_DONTWAIT)) > 0)
-            {
-                // If the incoming request is larger than our buffer
-                // resize the buffer to accomidate the larger request
-                if(received < totalBytes + received)
-                {
-                    buffer = realloc(buffer, totalBytes + received + 1);
-
-                    if(buffer == NULL)
-                    {
-                        perror("Could not allocate enough memory for message");
-                        free(tempBuffer);
-                        return NULL;
-                    }
-                }
-
-                strcat(buffer, tempBuffer);
-
-                totalBytes += received;
-
-                // Empty temp buffer for next round
-                tempBuffer = memset(tempBuffer, 0, maxAlloc);
-            }
-            free(tempBuffer);
-        }
-    }
-    else
-    {
-        perror("Unable to allocate memory to receive message");
-        return "";
-    }
-
-    return buffer;
-}
-
-/****
- * Creates a Socket then attempts to bind an IPv4 Address to it.
- * 
- * arguments:
- *    outSocket: the integer that will hold the "file descriptor"/ID of the newly created Socket
- *    port: the port to listen on
- * return:
- *    true if bind success, otherwise false if failed to create socket
- * 
-*/
-bool init(int *outSocket, int port)
-{
-    // Create socket
-    *outSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if(*outSocket != -1)
-    {
-        // Socket created successfully
-        // Allow the forcing of specified IP and Port to be used
-        int option = true;
-        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEADDR, &option, 1);
-        setsockopt(*outSocket, SOL_SOCKET, SO_REUSEPORT, &option, 1);
-        // Give socket IPv4 Address
-        // a. Create IPv4 "definition"
-        struct sockaddr_in addr = {0};
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(port);
-        // b. Assign to Socket by "binding"
-        if (bind(*outSocket, (struct sockaddr *)&addr, sizeof(addr)) != -1) 
-        {
-            return true;
-        }
-        else perror("Could not bind IP to Socket: ");
-    }
-    else
-    {
-        // Server failed to create socket
-        perror("Failed to create socket: ");
-    }
-    return false;
-}
-
 
 /****
  * Executes a process.
@@ -591,7 +576,7 @@ bool init(int *outSocket, int port)
  *    The Process ID
  * 
 */
-int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName)
+int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName, int maxTTL)
 {
     
     // Extract process and argv from execution string
@@ -655,7 +640,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     argv[0] = calloc(strLen, sizeof(char));
                     // Place string into new space
                     strncpy(argv[0], executionString + lenOfTarget + 1, strLen - 1);
-                    // argv[0][strLen - 1] = '\0';
                 }
                 // If we're at the very last character
                 if(i + 1 - len == 0)
@@ -668,11 +652,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 else beginIndex = endIndex + 2;
             }
         }
-    }
-    
-    for(int i = 0; i < numArgs; i++)
-    {
-        lprintf("ARG[%d]: %s\n", i, argv[i]);
     }
     
     // Create a new child process that will be "swapped" with the target process
@@ -697,9 +676,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 }
                 else
                 {
-                    #ifdef DEBUG
                     perror("Could not open file ");
-                    #endif
                 }
                 
             }
@@ -707,7 +684,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             if(execv(process, argv) == -1)
             {        
                 perror("execv ");
-                // free process and argv in child process since execv failed
+                // Free process and argv in child process since execv failed
                 free(process);
                 for(int i = 0; i < numArgs; i++)
                     free(argv[i]);
@@ -726,14 +703,13 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             // Wait for the process to exit
             bool childActive;
             bool attemptedToKill = false;
-            //bool addedToList = false;
             int secsPast = 0;
 
             do
             {
                 childActive = !waitpid(childPID, &status, WNOHANG);
                 // Check if TTL has elapsed
-                if(secsPast >= MAX_TTL && !attemptedToKill)
+                if(secsPast >= maxTTL && !attemptedToKill)
                 {                    
                    
                     lprintf("sent SIGTERM to %d", childPID);
@@ -802,14 +778,15 @@ void HandleFile(char *request)
     int status;
 
     // Check if the -o or -log flags are in the request
-
     bool hasOFlag = false;
     bool hasLogFlag = false;
+    bool hasTFlag = false;
 
     char *outFileName = NULL; // The name of the output file for the -o flag
     char *logFileName = NULL; // The name of the log file for the -log flag
-
+    int expiryTime = DEFAULT_TTL; // The max amount of seconds a process can run for 
     char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
+    
     // Handle -o flag
     if((posTemp = strstr(request, "-o")) != NULL)
     {
@@ -830,11 +807,6 @@ void HandleFile(char *request)
             // Remove the -o flag and filename from the request string
             request = memmove(request, posTemp + flagLen, strlen(request));
         }
-
-        
-        #ifdef DEBUG
-        lprintf("SSCANF: %s", outFileName);
-        #endif
     }
     // Handle -log flag
     if((posTemp = strstr(request, "-log")) != NULL)
@@ -854,18 +826,31 @@ void HandleFile(char *request)
             // Remove the -log flag and its argument from the request string
             request = memmove(request, posTemp + flagLen, strlen(request));
         }
+    }
+    // Handle -t flag
+    if((posTemp = strstr(request, "-t")) != NULL)
+    {
+        if(sscanf(posTemp, "-t %d", &expiryTime) != 1)
+        {
+            lprintf("Error: Could not extract expiry time, defaulting to %d seconds", DEFAULT_TTL);
+        }
+        else
+        {
+            hasTFlag = true;
+            // Inspired by https://stackoverflow.com/questions/3068397/finding-the-length-of-an-integer-in-c
+            int flagLen = floor(log10(abs(expiryTime))) + 1 + strlen("-t ") + 1;
 
-        #ifdef DEBUG
-        lprintf("SSCANF: %s", logFileName);
-        #endif
+            // Remove the -t flag and its argument from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
     }
     
     if(hasLogFlag)
-        _lprintf(logFileName, "Attempting to execute %s", request);
+        _lprintf(logFileName, "attempting to execute %s", request);
     else
-        lprintf("Attempting to execute %s", request);
+        lprintf("attempting to execute %s", request);
     
-    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL, (hasLogFlag) ? logFileName : NULL);
+    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL, (hasLogFlag) ? logFileName : NULL, expiryTime);
     if(pID != -1)
     {
         if(hasLogFlag)
@@ -906,16 +891,9 @@ void HandleConnection(int socket)
 
     if(strlen(request) > 0)
     {
-        #ifdef DEBUG
-        printf("len: %d\n", (int)strlen(request));
-        #endif
-
-        lprintf("Received: %s", request);
-
         // Since this an an unknown request coming in
         // we should check what sort of content is in it
-        // i.e. what type of request did the controller send?
-        char type[10];
+        char type[8]; // Allow space to check for "memkill"
         sprintf(type, "%.3s", request);
         if(!strcmp("mem", type))
         {
@@ -923,11 +901,6 @@ void HandleConnection(int socket)
 			sprintf(type, "%.7s", request);
 			if(!strcmp("memkill", type))
 			{
-				// Handle memkill
-				#ifdef DEBUG
-				lprintf("Received MEMKILL request\n");
-				#endif
-				
 				// Extract the percent from the request
 				char *firstHalf = strtok(request, " ");
 				char *percent_in = strtok(NULL, " ");
@@ -945,19 +918,13 @@ void HandleConnection(int socket)
 				type = MEMKILL;
 				UniqueTraverse(type);
 				
-			} else { // Otherwise it must be a "mem" request
-				#ifdef DEBUG
-				lprintf("Received MEM request\n");
-				#endif
-				
+			} else { 
 				// Check if this a basic mem request
 				if(strlen(request) == 3)
 				{
 					enum TraverseType type;
 					type = MEM;
 					UniqueTraverse(type);
-					printf("start of report----\n%s\n----end of report\n", allProcessesReportToSend);
-					fflush(stdout);
                     
                     if(allProcessesReportToSend != NULL)
                     {
@@ -971,6 +938,10 @@ void HandleConnection(int socket)
                         send(socket, msg, strlen(msg), 0);
                     }
                     
+                    // Must reset the report for next time
+                    free(allProcessesReportToSend);
+					allProcessesReportToSend = NULL; 
+                    
 
 				}
 				else // Otherwise this mem request specifies a pid
@@ -979,8 +950,6 @@ void HandleConnection(int socket)
 					char *firstHalf = strtok(request, " ");
 					char *pid = strtok(NULL, " ");
 					ProcessReport(atoi(pid), start);
-					printf("start of report----\n%s\n-----end of report\n", processReportToSend);
-					fflush(stdout);
 
                     if(processReportToSend != NULL)
                     {
@@ -994,20 +963,14 @@ void HandleConnection(int socket)
                         send(socket, msg, strlen(msg), 0);
                     }
 
-
 					// Must reset the report for next time
 					processReportToSend = NULL;
                     free(processReportToSend);
 				}
 			}
         }
-        else // Request does not begin with "mem"
+        else // Request does not begin with "mem" so must be a file processing attempt
         {
-            // Handle file
-            #ifdef DEBUG
-            lprintf("Received FILE request\n");
-            #endif
-
             HandleFile(request);
         }
     }  
@@ -1034,7 +997,7 @@ void HelperThreadsFunc()
         struct sockaddr_in clientaddr = {0};
 
         // If there are no jobs, just wait
-        while((clientSocket = dequeue(&clientaddr)) == 0 && !terminateThreads)
+        while((clientSocket = Dequeue(&clientaddr)) == 0 && !terminateThreads)
             pthread_cond_wait(&conditional, &lock);
 
 
@@ -1049,9 +1012,6 @@ void HelperThreadsFunc()
         {
            
             HandleConnection(clientSocket);
-
-            char *ip_addr = inet_ntoa(clientaddr.sin_addr);
-            lprintf("Closing connection with %s %d", ip_addr, ntohs(clientaddr.sin_port));
 
             close(clientSocket); 
         }
@@ -1121,7 +1081,7 @@ void HandleSIGINT(int sigint)
 
     CleanupThreads();
 
-    // kill all children
+    // Kill all children
     kill(0, SIGKILL);
 
     exit(0);
@@ -1186,7 +1146,7 @@ int main(int argc, char **argv)
                     pthread_mutex_lock(&lock);
                     
                     // Add job to queue
-                    enqueue(clientSocket, clientaddr);
+                    Enqueue(clientSocket, clientaddr);
                    
                     // Signal threads
                     pthread_cond_signal(&conditional);
