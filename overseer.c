@@ -50,6 +50,7 @@ char *allProcessesReportToSend; // For "mem" request report
 */
 char *recv_msg(int fd)
 {
+    // Allocate 1KB
     const int maxAlloc = 1000;
 
     char *buffer = calloc(sizeof(char), maxAlloc);
@@ -285,9 +286,17 @@ process_t* FetchInfo(pid_t pid, char *name, int numArgs, char **argv)
 		sprintf(new->current_time, "%d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 		
 		// Fetch the memory usage for this pid
-		char procFile[32];
-		sprintf(procFile, "/proc/%d/maps", pid);
+		char *procFile;
+		// sprintf(procFile, "/proc/%d/maps", pid);
+
+        asprintf(&procFile, "/proc/%d/maps", pid);
 		
+        // Check to see if procFile was allocated and formatted
+        if(procFile == NULL)
+        {
+            return NULL;
+        }
+
         char *line = NULL;
         size_t len = 0;
         ssize_t read;
@@ -319,6 +328,8 @@ process_t* FetchInfo(pid_t pid, char *name, int numArgs, char **argv)
             free(line);
             fclose(file);
         }
+
+        free(procFile);
         
         // Store the filename and arguments once
         info_t *existingInfo = GetExistingInfo(pid);
@@ -711,15 +722,24 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                 // Check if TTL has elapsed
                 if(secsPast >= maxTTL && !attemptedToKill)
                 {                    
-                   
-                    lprintf("sent SIGTERM to %d", childPID);
+                   if(logFileName != NULL)
+                   {
+                        _lprintf(logFileName, "sent SIGTERM to %d", childPID);
+                   }
+                   else lprintf("sent SIGTERM to %d", childPID);
+
                     kill(childPID, SIGTERM);
                     attemptedToKill = true;
                     secsPast = 0;
                 }
                 else if(secsPast >= 5 && attemptedToKill)
                 {
-                    lprintf("sent SIGKILL to %d", childPID);
+                    if(logFileName != NULL)
+                    {
+                        _lprintf(logFileName, "sent SIGKILL to %d", childPID);
+                    }
+                    else lprintf("sent SIGKILL to %d", childPID);
+
                     kill(childPID, SIGKILL);
                     break;
                 }
@@ -787,27 +807,6 @@ void HandleFile(char *request)
     int expiryTime = DEFAULT_TTL; // The max amount of seconds a process can run for 
     char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
     
-    // Handle -o flag
-    if((posTemp = strstr(request, "-o")) != NULL)
-    {
-        // Allocate enough space for the file name, based on FILENAME_MAX,
-        // src: https://www.gnu.org/software/libc/manual/html_node/Limits-for-Files.html
-        outFileName = calloc(FILENAME_MAX, sizeof(char));
-
-        if(sscanf(posTemp, "-o %s", outFileName) != 1)
-        {
-            lprintf("Error: Could not extract output file name");
-        }
-        else
-        {
-            hasOFlag = true;
-
-            // Remove the -o flag and its argument from the request string
-            int flagLen = strlen(outFileName) + strlen("-o ") + 1;
-            // Remove the -o flag and filename from the request string
-            request = memmove(request, posTemp + flagLen, strlen(request));
-        }
-    }
     // Handle -log flag
     if((posTemp = strstr(request, "-log")) != NULL)
     {
@@ -824,6 +823,31 @@ void HandleFile(char *request)
             int flagLen = strlen(logFileName) + strlen("-log ") + 1;
 
             // Remove the -log flag and its argument from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
+    }
+    // Handle -o flag
+    if((posTemp = strstr(request, "-o")) != NULL)
+    {
+        // Allocate enough space for the file name, based on FILENAME_MAX,
+        // src: https://www.gnu.org/software/libc/manual/html_node/Limits-for-Files.html
+        outFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(posTemp, "-o %s", outFileName) != 1)
+        {
+            if(logFileName != NULL && strlen(logFileName) > 0)
+            {
+                _lprintf(logFileName, "Error: Could not extract output file name");
+            }
+            else lprintf("Error: Could not extract output file name");
+        }
+        else
+        {
+            hasOFlag = true;
+
+            // Remove the -o flag and its argument from the request string
+            int flagLen = strlen(outFileName) + strlen("-o ") + 1;
+            // Remove the -o flag and filename from the request string
             request = memmove(request, posTemp + flagLen, strlen(request));
         }
     }
