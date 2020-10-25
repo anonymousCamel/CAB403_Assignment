@@ -36,7 +36,6 @@ bool terminateThreads = false;
 
 // Include the processes implementation
 #define DEFAULT_TTL 10 // The maximum amount of time (seconds) a process is allowed to run for
-#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
 int processCount = 0;
 char *processReportToSend; // 	For "mem <pid>" request report
 char *allProcessesReportToSend; // For "mem" request report
@@ -687,7 +686,6 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             // Attempt to execute the process by swapping the forked process with the "image" of the target executable
             if(execv(process, argv) == -1)
             {        
-                perror("execv ");
                 // Free process and argv in child process since execv failed
                 free(process);
                 for(int i = 0; i < numArgs; i++)
@@ -883,9 +881,9 @@ void HandleFile(char *request)
     else
     {
         if(hasLogFlag)
-            _lprintf(logFileName, "could not execute %s\n", request);
+            _lprintf(logFileName, "could not execute %s", request);
         else
-            lprintf("could not execute %s\n", request);
+            lprintf("could not execute %s", request);
     }
     
     free(logFileName);
@@ -1132,7 +1130,7 @@ int main(int argc, char **argv)
 	}
 	
     // Handle SIGINT
-    signal(SIGINT, HandleSIGINT); 
+    signal(SIGINT, HandleSIGINT);
 
 	// Create the thread pool
 	InitThreads();
