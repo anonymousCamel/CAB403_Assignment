@@ -289,7 +289,7 @@ int main(int argc, char **argv)
 					{
 						float percent;
 						percent = strtof(argv[4], NULL);
-						if (percent > 100 || percent < 0)
+						if (percent > 100 || percent <= 0)
 							goto bad_usage;
 							
 						int totalLength = 9 + strlen(argv[4]); // "memkill" + space and EOL sentinel + <percent>
@@ -405,7 +405,7 @@ int main(int argc, char **argv)
 					}
 					else
 					{
-						perror("Could not connect to server");
+						printf("Could not connect to overseer at %s %s\n", argv[1], argv[2]);
 						return 0;
 					}
 
