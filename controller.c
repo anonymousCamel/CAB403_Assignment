@@ -118,10 +118,11 @@ char *recv_msg(int fd)
 /**
  * Checks to make sure that all arguments for File command are in the right order
  * request: the request string to be sent over to overseer
+ * processName: the process that will be executed
  * 
  * returns: true/false whether or not the request is valid
 */
-bool checkFileArgs(char *request)
+bool checkFileArgs(char *request, char *processName)
 {
 
 	if(request[0] == '-')
@@ -215,6 +216,11 @@ bool checkFileArgs(char *request)
 		}
 	}
 	
+	// Make sure that -log and -o flags didn't take the process as an argument
+	if( (logFileName != NULL && !strcmp(logFileName, processName)) || (outFileName != NULL && !strcmp(outFileName, processName)))
+	{
+		return false;
+	}
 
 	return true;
 }
@@ -222,6 +228,14 @@ bool checkFileArgs(char *request)
 // Function forward declarations
 int validate_ip(char *ip);
 int validate_number(char *str);
+
+// Prints the program's argument list
+// can specifiy whether or not to print to stderr
+void PrintUsageMessage(bool stdError)
+{
+	fprintf((stdError) ? stderr : stdout, USAGE_STRING);
+	exit(0);
+}
 
 /****
  * Entry point of the controller program.
@@ -236,11 +250,14 @@ int main(int argc, char **argv)
 	int requestSize; // Size of request in bytes
 	char *request; // The actual request to be sent to server/overseer
 
-	if((argc >= 3 && !strcmp(argv[1], "--help")) || argc < 3)
+	if(!strcmp(argv[1], "--help"))
+	{
+		PrintUsageMessage(false);
+	}
+	else if(argc < 3)
 	{
 		// We use a goto to save repeating ourselves
-		bad_usage:
-		printf(USAGE_STRING);
+		PrintUsageMessage(true);
 	}
 	else
 	{
@@ -279,7 +296,7 @@ int main(int argc, char **argv)
 					}
 					else
 					{
-						goto bad_usage;
+						PrintUsageMessage(true);
 					}
 				}
 				// Then we match for "memkill" second
@@ -290,8 +307,8 @@ int main(int argc, char **argv)
 						float percent;
 						percent = strtof(argv[4], NULL);
 						if (percent > 100 || percent <= 0)
-							goto bad_usage;
-							
+							PrintUsageMessage(true);
+
 						int totalLength = 9 + strlen(argv[4]); // "memkill" + space and EOL sentinel + <percent>
 						request = malloc(totalLength);
 						strcat(request, "memkill ");
@@ -300,7 +317,7 @@ int main(int argc, char **argv)
 					}
 					else 
 					{
-						goto bad_usage;
+						PrintUsageMessage(true);
 					}
 				}
 				// Else it must be a file request
@@ -343,10 +360,10 @@ int main(int argc, char **argv)
 					}
 					requestSize = strlen(request);
 					
-					if(!checkFileArgs(request))
+					if(!checkFileArgs(request, argv[argc - 1]))
 					{
 						free(request);
-						goto bad_usage;
+						PrintUsageMessage(true);
 					}
 				}
 
@@ -423,17 +440,16 @@ int main(int argc, char **argv)
 			} 
 			else // If arg[3] == NULL or strlen < 1
 			{
-				goto bad_usage;
+				PrintUsageMessage(true);
 			}
 			
 		}
 		else
 		{
-			fprintf(stderr, "Could not connect to overseer at %s %s\n", argv[1], argv[2]);
-			return 0;
+			PrintUsageMessage(true);
 		}
 	}
-	return 1;
+	return 0;
 }
 
 
