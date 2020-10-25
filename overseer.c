@@ -633,7 +633,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
                     endIndex = i;
                 }
                 else endIndex = i - 1;
-                int strLen = (endIndex - beginIndex) + 2;
+                int strLen = (endIndex - beginIndex) + 1;
                 // If we're not at the first argument
                 if(beginIndex != lenOfTarget + 1)
                 {
