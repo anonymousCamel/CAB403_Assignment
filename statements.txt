@@ -1,0 +1,72 @@
+-------- Statement of Completenesss --------
+
+Fill the below for each section with C for complete and P for partially complete.
+For example: A[C]
+
+A [C]
+B [C]
+C [C]
+D [C]
+E [C] 
+
+Comments:
+
+--------------------------------------------
+
+
+-------- Statement of Contribution --------
+
+Ignore this if in a group of 1.
+
+Fill the below with your student IDs, names, and contribution description.
+
+ID: N9667890
+name: Patrick Clarkson
+contribution:
+	-Controller:
+		Controller input validation
+		Build message to send for mem and memkill
+	-Queue:
+		Helped with Enqueue() and Dequeue()
+	-Overseer:
+		Helped with FetchInfo()
+		process_list and info_list
+		GetExistingInfo()
+		AppendToProcessList()
+		ProcessReport()
+		UniqueTraverse()
+		RemoveFromList()
+		CleanupProcessList()
+		Processing of "mem" and "memkill" in HandleConnection()
+		Helped with HelperThreadsFunc()
+		InitThreads() and mutex locks
+		Helped with CleanupThreads()
+		Helped with main()
+ 
+
+ID:
+name: Ahmed
+contribution:
+	-Controller:
+		recv_msg()
+		Build message to send for file processing
+		Communication with Overseer
+	-Queue:
+		Helped with Enqueue() and Dequeue()
+	-Overseer:
+		recv_msg()
+		init()
+		_lprintf()
+		Helped with FetchInfo()
+		ExecuteProcess()
+		HandleFile()
+		HandleConnection()
+		Helped with HelperThreadsFunc()
+		Helped with CleanupThreads()
+		HandleSIGINT()
+		Communication with Controller in main()
+		
+
+Comments:
+
+--------------------------------------------
