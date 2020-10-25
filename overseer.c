@@ -64,7 +64,7 @@ char *recv_msg(int fd)
 
         if(tempBuffer != NULL)
         {
-            while((received = recv(fd, tempBuffer, maxAlloc - 1, MSG_DONTWAIT)) > 0)
+            while((received = recv(fd, tempBuffer, maxAlloc - 1, 0)) > 0)
             {
                 // If the incoming request is larger than our buffer
                 // resize the buffer to accomidate the larger request
@@ -84,8 +84,15 @@ char *recv_msg(int fd)
 
                 totalBytes += received;
 
+                // Work around for some issue
+                if(!strcmp(tempBuffer, "mem"))
+                {
+                    break;
+                }
+
                 // Empty temp buffer for next round
                 tempBuffer = memset(tempBuffer, 0, maxAlloc);
+
             }
             free(tempBuffer);
         }
