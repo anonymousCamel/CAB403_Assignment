@@ -39,7 +39,7 @@ bool terminateThreads = false;
 // Include the processes implementation
 #include "process.h"
 pthread_t terminationThread;
-#define MAX_TTL 5 // The maximum amount of time (seconds) a process is allowed to run for
+#define DEFAULT_TTL 10 // The maximum amount of time (seconds) a process is allowed to run for
 int processCount = 0;
 
 /*
@@ -408,7 +408,7 @@ void RemoveFromList(pid_t pid)
  * return: The Process ID
  * 
 */
-int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName)
+int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, char *logFileName, int maxTTL)
 {
     
     // Extract process and argv from execution string
@@ -554,7 +554,7 @@ int ExecuteProcess(const char *executionString, int* outVal, char *outFileName, 
             {
                 childActive = !waitpid(childPID, &status, WNOHANG);
                 // Check if TTL has elapsed
-                if(secsPast >= MAX_TTL && !attemptedToKill)
+                if(secsPast >= maxTTL && !attemptedToKill)
                 {                    
                    
                     lprintf("sent SIGTERM to %d", childPID);
@@ -620,9 +620,11 @@ void HandleFile(char *request)
 
     bool hasOFlag = false;
     bool hasLogFlag = false;
+    bool hasTFlag = false;
 
     char *outFileName = NULL; // The name of the output file for the -o flag
     char *logFileName = NULL; // The name of the log file for the -log flag
+    int expiryTime = DEFAULT_TTL; // The max amount of seconds a process can run for 
 
     char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
     // Handle -o flag
@@ -674,13 +676,30 @@ void HandleFile(char *request)
         lprintf("SSCANF: %s", logFileName);
         #endif
     }
+    // Handle -t flag
+    if((posTemp = strstr(request, "-t")) != NULL)
+    {
+        if(sscanf(posTemp, "-t %d", &expiryTime) != 1)
+        {
+            lprintf("Error: Could not extract expiry time, defaulting to %d seconds", DEFAULT_TTL);
+        }
+        else
+        {
+            hasTFlag = true;
+            //src: https://stackoverflow.com/questions/3068397/finding-the-length-of-an-integer-in-c
+            int flagLen = floor(log10(abs(expiryTime))) + 1 + strlen("-t ") + 1;
+
+            // Remove the -t flag and its argument from the request string
+            request = memmove(request, posTemp + flagLen, strlen(request));
+        }
+    }
     
     if(hasLogFlag)
         _lprintf(logFileName, "Attempting to execute %s", request);
     else
         lprintf("Attempting to execute %s", request);
     
-    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL, (hasLogFlag) ? logFileName : NULL);
+    pid_t pID = ExecuteProcess(request, &status, (hasOFlag) ? outFileName : NULL, (hasLogFlag) ? logFileName : NULL, expiryTime);
     if(pID != -1)
     {
         if(hasLogFlag)
