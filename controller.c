@@ -96,6 +96,103 @@ char *recv_msg(int fd)
 }
 
 
+/**
+ * Checks to make sure that all arguments for File command are in the right order
+ * request: the request string to be sent over to overseer
+ * 
+ * returns: true/false whether or not the request is valid
+*/
+bool checkFileArgs(char *request)
+{
+
+	bool hasOFlag = false;
+    bool hasLogFlag = false;
+    bool hasTFlag = false;
+
+    char *outFileName = NULL; // The name of the output file for the -o flag
+    char *logFileName = NULL; // The name of the log file for the -log flag
+    int expiryTime = 0; // The max amount of seconds a process can run for 
+
+    char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
+    // Handle -o flag
+    if((posTemp = strstr(request, "-o")) != NULL)
+    {
+        // Allocate enough space for the file name, based on FILENAME_MAX,
+        // src: https://www.gnu.org/software/libc/manual/html_node/Limits-for-Files.html
+        outFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(posTemp, "-o %s", outFileName) != 1)
+        {
+			free(outFileName);
+            return false;
+        }
+   
+		hasOFlag = true;
+
+		free(outFileName);
+    }
+    // Handle -log flag
+	char *logPosTemp = NULL;
+    if((logPosTemp = strstr(request, "-log")) != NULL)
+    {
+        logFileName = calloc(FILENAME_MAX, sizeof(char));
+
+        if(sscanf(logPosTemp, "-log %s", logFileName) != 1)
+        {
+			free(logFileName);
+            return false;
+        }
+
+		hasLogFlag = true;
+
+		free(logFileName);
+    }
+    // Handle -t flag
+	char *timePosTemp = NULL;
+    if((timePosTemp = strstr(request, "-t")) != NULL)
+    {
+        if(sscanf(timePosTemp, "-t %d", &expiryTime) != 1)
+        {
+            return false;
+        }
+		hasTFlag = true;
+    }
+
+	// Check that they're in the right order
+	if(hasTFlag && hasOFlag && hasLogFlag)
+	{
+		if(!(posTemp < logPosTemp && logPosTemp < timePosTemp))
+		{
+			return false;
+		}
+	}
+	else if(hasTFlag)
+	{
+		if(hasLogFlag && timePosTemp < logPosTemp )
+		{
+			return false;
+		}
+		else if(hasOFlag && timePosTemp < posTemp)
+		{
+			return false;
+		}
+	}
+	else if(hasLogFlag)
+	{
+		if(hasTFlag && logPosTemp < timePosTemp )
+		{
+			return false;
+		}
+		else if(hasOFlag && logPosTemp < posTemp)
+		{
+			return false;
+		}
+	}
+	
+
+	return true;
+}
+
 // Function forward declarations
 int validate_ip(char *ip);
 int validate_number(char *str);
@@ -214,8 +311,13 @@ int main(int argc, char **argv)
 						}
 					}
 					requestSize = strlen(request);
+					
+					if(!checkFileArgs(request))
+					{
+						free(request);
+						goto bad_usage;
+					}
 				}
-
 				//
 				// BEGIN NETWORKING STUFF
 				//
