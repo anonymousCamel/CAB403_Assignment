@@ -132,6 +132,12 @@ bool checkFileArgs(char *request)
     char *logFileName = NULL; // The name of the log file for the -log flag
     int expiryTime = 0; // The max amount of seconds a process can run for 
 
+	// if the very first character appears to be a flag/argument
+	if(request[0] == '-')
+	{
+		return false;
+	}
+
     char *posTemp = NULL; // Used to temporarily hold the starting index of the flag
     // Handle -o flag
     if((posTemp = strstr(request, "-o")) != NULL)
